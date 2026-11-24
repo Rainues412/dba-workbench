@@ -550,6 +550,7 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const offlineDialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = dialog.current;
     node?.showModal();
@@ -579,7 +580,7 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
       setBusy(false);
     }
   }
-  return <dialog ref={dialog} className="modal vault-password-modal vault-recovery-dialog" aria-labelledby="vault-recovery-title" onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+  return <><dialog ref={dialog} className="modal vault-password-modal vault-recovery-dialog" aria-labelledby="vault-recovery-title" onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
     <div className="modal-header"><h2 id="vault-recovery-title">恢复保险箱主密码</h2><button type="button" className="icon-button modal-close" aria-label="关闭" autoFocus onClick={onClose}><X size={19} /></button></div>
     {questions.isLoading && <LoadingState label="正在读取密保问题" />}
     {questions.error && <ErrorState message="读取密保问题失败" retry={() => void questions.refetch()} />}
@@ -587,20 +588,32 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
       {ticket ? <>
         <label>新主密码<input name="new_master_password" type="password" minLength={9} maxLength={256} placeholder="至少 9 位" autoComplete="new-password" required autoFocus /></label>
         <label>确认新主密码<input name="confirm_master_password" type="password" minLength={9} maxLength={256} autoComplete="new-password" required /></label>
-      </> : <><p className="muted">答对全部问题后可重置主密码。</p>
+      </> : <><p className="muted">验证密保答案后，即可设置新的主密码。</p>
         {questions.data!.questions.map((question, index) => <label key={question}>{question}<input name="answer" type="password" maxLength={256} autoComplete="off" required autoFocus={index === 0} /></label>)}
       </>}
       <div className="modal-actions"><button type="button" className="button" onClick={onClose}>取消</button><button className="button primary" disabled={busy}>{busy ? "正在处理…" : ticket ? "确认重置" : "验证答案"}</button></div>
     </form>}
     {error && <p className="alert error" role="alert">{error}</p>}
-    {questions.data && !questions.data.questions.length && <p className="muted">此保险箱尚未设置密保问题。请使用已有的恢复密钥。</p>}
-    <details className="vault-offline-recovery" open={questions.data?.questions.length === 0 || undefined}>
-      <summary>使用恢复密钥离线恢复</summary>
-      <p>将匹配的管理员恢复私钥放回数据库目录，从系统托盘退出工作台，然后在项目的 <code>server</code> 目录运行：</p>
-      <pre className="vault-recovery-command"><code>{command}</code></pre>
-      <p className="muted">按提示设置新主密码，再启动工作台解锁。</p>
-    </details>
-  </dialog>;
+    {questions.data && !questions.data.questions.length && <p className="muted">此保险箱尚未设置密保问题，可通过下方的「其他方式」查看离线恢复步骤。</p>}
+    <button type="button" className="vault-forgot-link vault-recovery-link" aria-haspopup="dialog" onClick={() => offlineDialog.current?.showModal()}>其他方式</button>
+  </dialog>
+    <dialog ref={offlineDialog} className="modal vault-password-modal vault-offline-recovery" aria-labelledby="vault-offline-recovery-title">
+      <div className="modal-header">
+        <h2 id="vault-offline-recovery-title">使用恢复密钥离线恢复</h2>
+        <button type="button" className="icon-button modal-close" aria-label="关闭" onClick={() => offlineDialog.current?.close()}><X size={19} /></button>
+      </div>
+      <p>如果你保留了与当前数据库匹配的管理员恢复私钥，可以在本机重置主密码。保险箱中原有的凭据会保留。</p>
+      <ol className="stack">
+        <li>右键单击系统托盘中的工作台图标，选择「退出」。</li>
+        <li>把 <code>.vault_recovery_private.pem</code> 放到目标 <code>workspace.db</code> 所在的目录。源码版默认为项目的 <code>server</code> 目录，安装版默认为 <code>%LOCALAPPDATA%\DBA Workbench\data</code>。</li>
+        <li>在项目的 <code>server</code> 目录打开 PowerShell。如果要恢复安装版或自定义目录的数据，先将 <code>DBA_DATA_DIR</code> 设置为目标数据库所在目录，再运行以下命令。
+          <pre className="vault-recovery-command"><code>{command}</code></pre>
+        </li>
+        <li>按提示输入两遍新主密码（至少 9 位）。恢复成功后，重新启动工作台，用新主密码解锁保险箱。</li>
+      </ol>
+      <form method="dialog" className="modal-actions"><button className="button">返回</button></form>
+    </dialog>
+  </>;
 }
 
 function ForgotMasterPasswordEditor({ onClose, onChanged }: { onClose: () => void; onChanged: () => Promise<void> }) {

@@ -630,6 +630,9 @@ body:has(.desktop-shell) .profile-dialog { inset-block: 64px; max-height: calc(1
 .vault-forgot-link { justify-self: start; width: fit-content; margin-top: -.3rem; padding: 0; border: 0; color: var(--primary); background: transparent; font-size: .74rem; font-weight: 650; cursor: pointer; }
 .vault-forgot-link:hover { text-decoration: underline; }
 .vault-forgot-link:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: 3px; border-radius: 3px; }
+.vault-recovery-link { display: block; margin: .9rem auto 0; }
+.vault-offline-recovery { color: var(--text); overflow-wrap: anywhere; }
+.vault-offline-recovery ol { padding-inline-start: 1.25rem; }
 .recovery-callout { justify-content: flex-start; background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 22%, var(--border)); }
 .recovery-callout > div { flex: 1; }
 .recovery-callout h2, .recovery-callout p { margin-bottom: .2rem; }
