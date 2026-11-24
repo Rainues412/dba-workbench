@@ -16,6 +16,7 @@ import { startVaultAutoLock } from "../vault/autoLock";
 import { useReauthStatus } from "../vault/useReauthStatus";
 import { usePreference } from "../preferences";
 import { desktopVaultApi, type VaultGrant } from "../vault/desktopVault";
+import { MIN_VAULT_MASTER_PASSWORD_LENGTH } from "../vault/masterPassword";
 import { readRecoveryQuestions, RecoveryQuestionFields } from "../vault/RecoveryQuestions";
 
 const EMPTY_SECRET: VaultSecret = { site: "", url: "", username: "", password: "", category: "", notes: "", favorite: false };
@@ -241,7 +242,7 @@ export function Vault() {
     if (!desktopVault && !isCurrent()) { setError("请先重新完成敏感操作验证"); return; }
     const form = new FormData(formElement);
     const first = String(form.get("master_password") ?? "");
-    if (first.length < 9 || first !== String(form.get("confirm_master") ?? "")) { setError("主密码至少 9 位，且两次输入必须一致"); return; }
+    if (Array.from(first).length < MIN_VAULT_MASTER_PASSWORD_LENGTH || first !== String(form.get("confirm_master") ?? "")) { setError(`主密码至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位，且两次输入必须一致`); return; }
     const questions = desktopVault ? readRecoveryQuestions(form) : undefined;
     if (unlockRequest.current) return;
     const request = new AbortController();
@@ -450,8 +451,8 @@ export function Vault() {
       <h2>创建新保险箱</h2>
       <p className="muted">保险箱主密码用于解锁保险箱，请单独设置。</p>
       <form className="stack compact" onSubmit={initialize}>
-        <label>保险箱主密码<input name="master_password" type="password" minLength={9} autoComplete="new-password" required /></label>
-        <label>确认主密码<input name="confirm_master" type="password" minLength={9} autoComplete="new-password" required /></label>
+        <label>保险箱主密码<input name="master_password" type="password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} autoComplete="new-password" required /></label>
+        <label>确认主密码<input name="confirm_master" type="password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} autoComplete="new-password" required /></label>
         <button className="button primary" disabled={unlocking || !reauthenticated}><ShieldCheck size={17} />创建保险箱</button>
       </form>
     </section>
@@ -459,7 +460,7 @@ export function Vault() {
         <span className="vault-gate-icon"><LockKeyhole size={30} /></span>
         <h2>保险箱已锁定</h2>
         <form className="stack compact vault-unlock-form" onSubmit={unlock}>
-          <label>保险箱主密码<input name="master_password" type="password" minLength={9} autoComplete="current-password" required autoFocus /></label>
+          <label>保险箱主密码<input name="master_password" type="password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} autoComplete="current-password" required autoFocus /></label>
           <button type="button" className="vault-forgot-link" onClick={() => setRecoveringPassword(true)}>忘记密码</button>
           <button className="button primary" disabled={unlocking || !reauthenticated}><LockKeyhole size={17} />解锁</button>
         </form>
@@ -528,14 +529,14 @@ function DesktopVaultGate({ initialized, busy, onSubmit, onForgot }: {
     <form className="stack compact" onSubmit={onSubmit}>
       <label htmlFor="vault-master-password">保险箱主密码</label>
       <div className="vault-password-input">
-        <input id="vault-master-password" name="master_password" type={showPassword ? "text" : "password"} minLength={9} maxLength={256}
-          placeholder={initialized ? undefined : "至少 9 位"} autoComplete={initialized ? "current-password" : "new-password"} autoCapitalize="none" spellCheck={false} required autoFocus />
+        <input id="vault-master-password" name="master_password" type={showPassword ? "text" : "password"} minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256}
+          placeholder={initialized ? undefined : `至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位`} autoComplete={initialized ? "current-password" : "new-password"} autoCapitalize="none" spellCheck={false} required autoFocus />
         <button className="icon-button" type="button" aria-label={showPassword ? "隐藏主密码" : "显示主密码"} aria-controls="vault-master-password"
           aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
       </div>
       {!initialized && <>
         <label htmlFor="vault-confirm-password">确认主密码</label>
-        <input id="vault-confirm-password" name="confirm_master" type="password" minLength={9} maxLength={256} autoComplete="new-password" required />
+        <input id="vault-confirm-password" name="confirm_master" type="password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} autoComplete="new-password" required />
         <RecoveryQuestionFields />
       </>}
       <button className="button primary" disabled={busy}>{busy ? "正在处理…" : initialized ? "解锁" : "创建并解锁"}</button>
@@ -565,8 +566,8 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
     if (busy) return;
     const form = new FormData(event.currentTarget);
     const next = String(form.get("new_master_password") ?? "");
-    if (ticket && (next.length < 9 || next !== String(form.get("confirm_master_password") ?? ""))) {
-      setError("新主密码至少 9 位，且两次输入必须一致");
+    if (ticket && (Array.from(next).length < MIN_VAULT_MASTER_PASSWORD_LENGTH || next !== String(form.get("confirm_master_password") ?? ""))) {
+      setError(`新主密码至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位，且两次输入必须一致`);
       return;
     }
     setError("");
@@ -594,8 +595,8 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
     {questions.error && <ErrorState message="读取密保问题失败" retry={() => void questions.refetch()} />}
     {Boolean(questions.data?.questions.length) && <form key={ticket ? "reset" : "verify"} className="stack" onSubmit={submit}>
       {ticket ? <>
-        <label>新主密码<input name="new_master_password" type="password" minLength={9} maxLength={256} placeholder="至少 9 位" autoComplete="new-password" required autoFocus /></label>
-        <label>确认新主密码<input name="confirm_master_password" type="password" minLength={9} maxLength={256} autoComplete="new-password" required /></label>
+        <label>新主密码<input name="new_master_password" type="password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} placeholder={`至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位`} autoComplete="new-password" required autoFocus /></label>
+        <label>确认新主密码<input name="confirm_master_password" type="password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} autoComplete="new-password" required /></label>
       </> : <><p className="muted">验证密保答案后，即可设置新的主密码。</p>
         {questions.data!.questions.map((question, index) => <label key={question}>{question}<input name="answer" type="password" maxLength={256} autoComplete="off" required autoFocus={index === 0} /></label>)}
       </>}
@@ -619,7 +620,7 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
         <li>在项目的 <code>server</code> 目录打开 PowerShell。如果要恢复安装版或自定义目录的数据，先将 <code>DBA_DATA_DIR</code> 设置为目标数据库所在目录，再运行以下命令。
           <pre className="vault-recovery-command"><code>{command}</code></pre>
         </li>
-        <li>按提示输入两遍新主密码（至少 9 位）。恢复成功后，重新启动工作台，用新主密码解锁保险箱。</li>
+        <li>按提示输入两遍新主密码（至少 {MIN_VAULT_MASTER_PASSWORD_LENGTH} 位）。恢复成功后，重新启动工作台，用新主密码解锁保险箱。</li>
       </ol>
       <form method="dialog" className="modal-actions"><button className="button">返回</button></form>
     </dialog>
@@ -649,7 +650,7 @@ function ForgotMasterPasswordEditor({ onClose, onChanged }: { onClose: () => voi
     if (resetPhase) return;
     const form = new FormData(event.currentTarget);
     const next = String(form.get("new_master_password") ?? "");
-    if (next.length < 9 || next !== String(form.get("confirm_master_password") ?? "")) { setError("新主密码至少 9 位，且两次输入必须一致"); return; }
+    if (Array.from(next).length < MIN_VAULT_MASTER_PASSWORD_LENGTH || next !== String(form.get("confirm_master_password") ?? "")) { setError(`新主密码至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位，且两次输入必须一致`); return; }
     if (!captcha) { setError("请先获取验证码"); return; }
     setResetPhase("pending"); setError("");
     try {
@@ -671,8 +672,8 @@ function ForgotMasterPasswordEditor({ onClose, onChanged }: { onClose: () => voi
     <p className="muted">验证{verificationPasswordLabel}和本机验证码后，才能重置保险箱主密码。</p>
     <form className="form-grid" onSubmit={submit}>
       <label className="full">{verificationPasswordLabel}<input name="login_password" type="password" minLength={9} autoComplete="current-password" required autoFocus /></label>
-      <label>新保险箱主密码<input name="new_master_password" type="password" minLength={9} autoComplete="new-password" required /></label>
-      <label>确认新主密码<input name="confirm_master_password" type="password" minLength={9} autoComplete="new-password" required /></label>
+      <label>新保险箱主密码<input name="new_master_password" type="password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} autoComplete="new-password" required /></label>
+      <label>确认新主密码<input name="confirm_master_password" type="password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} autoComplete="new-password" required /></label>
       <label className="full">验证码<div className="captcha-row">{captcha ? <img src={captcha.image} alt="本机验证码" /> : <span className="captcha-placeholder">正在生成…</span>}<input name="captcha_code" minLength={5} maxLength={5} autoComplete="off" placeholder="输入 5 位验证码" required /><button type="button" className="icon-button" onClick={() => void refreshCaptcha()} aria-label="刷新验证码" title="刷新验证码"><RefreshCw size={17} /></button></div></label>
       {error && <div className="alert error full" role="alert">{error}</div>}
       <div className="modal-actions full"><ResetMasterPasswordButton phase={resetPhase} disabled={!captcha} /></div>

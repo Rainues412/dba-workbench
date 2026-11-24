@@ -7,27 +7,32 @@ import shutil
 from pathlib import Path
 
 from backend import database
-from backend.auth import validate_password
 from backend.database import get_db_ctx, run_startup_migrations
 from backend.observability import record_audit
 from backend.vault_recovery import (
+    MAX_VAULT_MASTER_PASSWORD_LENGTH,
+    MIN_VAULT_MASTER_PASSWORD_LENGTH,
     decrypt_recovery_envelope,
     ensure_recovery_key,
     wrap_dek_for_master_password,
 )
 
 
-def _prompt_new_secret(label: str) -> str:
-    first = getpass.getpass(f"New {label}: ")
-    second = getpass.getpass(f"Confirm new {label}: ")
+def _prompt_new_master_password() -> str:
+    first = getpass.getpass("New vault master password: ")
+    second = getpass.getpass("Confirm new vault master password: ")
     if first != second:
         raise SystemExit("Values do not match")
-    validate_password(first)
+    if not MIN_VAULT_MASTER_PASSWORD_LENGTH <= len(first) <= MAX_VAULT_MASTER_PASSWORD_LENGTH:
+        raise SystemExit(
+            f"Vault master password must contain {MIN_VAULT_MASTER_PASSWORD_LENGTH}"
+            f" to {MAX_VAULT_MASTER_PASSWORD_LENGTH} characters"
+        )
     return first
 
 
 def recover_vault(username: str) -> None:
-    master_password = _prompt_new_secret("vault master password")
+    master_password = _prompt_new_master_password()
     with get_db_ctx() as conn:
         row = conn.execute(
             """SELECT users.id AS user_id, vault_profiles.* FROM users

@@ -31,13 +31,14 @@ from backend.auth import (
     record_failed_attempt,
     require_recent_reauth,
     retry_after,
-    validate_password,
     verify_password,
 )
 from backend.database import get_db_ctx, page_response, validate_page
 from backend.observability import logger, record_audit
 from backend.vault_access import device_wrapping_key, grant_access, renew_access, require_vault_access, revoke_access
 from backend.vault_recovery import (
+    MAX_VAULT_MASTER_PASSWORD_LENGTH,
+    MIN_VAULT_MASTER_PASSWORD_LENGTH,
     decrypt_recovery_envelope,
     public_key_payload,
     wrap_dek_for_master_password,
@@ -58,7 +59,7 @@ _auto_unlock_lock = threading.Lock()
 _auto_unlock_blocked: set[tuple[str, int]] = set()
 
 Answer = Annotated[str, Field(min_length=1, max_length=256)]
-MasterPassword = Annotated[str, Field(min_length=MIN_PASSWORD_LENGTH, max_length=256)]
+MasterPassword = Annotated[str, Field(min_length=MIN_VAULT_MASTER_PASSWORD_LENGTH, max_length=MAX_VAULT_MASTER_PASSWORD_LENGTH)]
 
 
 class RecoveryQuestion(BaseModel):
@@ -103,7 +104,7 @@ class VaultProfileCreate(BaseModel):
 
 
 class VaultProfileRecover(BaseModel):
-    new_master_password: Annotated[str, Field(min_length=MIN_PASSWORD_LENGTH, max_length=256)]
+    new_master_password: MasterPassword
     login_password: Annotated[str, Field(min_length=MIN_PASSWORD_LENGTH, max_length=256)]
     captcha_id: Annotated[str, Field(min_length=32, max_length=64)]
     captcha_code: Annotated[str, Field(min_length=5, max_length=5)]
@@ -621,7 +622,6 @@ def create_profile(
 def recover_profile(data: VaultProfileRecover, request: Request):
     if desktop_login_enabled():
         raise HTTPException(404, "请使用本机管理员恢复密钥重置保险箱主密码。")
-    validate_password(data.new_master_password)
     _verify_recovery_authorization(request, data)
     user_id = _user(request)
     with get_db_ctx() as conn:

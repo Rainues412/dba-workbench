@@ -1,0 +1,1 @@
+export const MIN_VAULT_MASTER_PASSWORD_LENGTH = 6;

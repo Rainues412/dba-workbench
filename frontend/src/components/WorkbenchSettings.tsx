@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { BookOpenText, Check, Circle, Database, Info, Keyboard, Monitor, Power, Settings, X } from "lucide-react";
 import { api, VAULT_LOCKED_EVENT } from "../api/client";
 import { savePreference, usePreference, type Preference } from "../preferences";
+import { MIN_VAULT_MASTER_PASSWORD_LENGTH } from "../vault/masterPassword";
 import { desktopVaultApi, useDesktopVaultUnlocked } from "../vault/desktopVault";
 import { AppDialog } from "./AppDialog";
 import { desktopSettingsApi, useDesktopSettings } from "../desktopSettings";
@@ -84,6 +85,10 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const next = String(data.get("new_password") ?? "");
+    if (Array.from(next).length < MIN_VAULT_MASTER_PASSWORD_LENGTH) {
+      setError(`新主密码至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位。`);
+      return;
+    }
     if (next !== data.get("confirm_password")) { setError("两次输入的新主密码不一致。"); return; }
     setPasswordBusy(true); setError("");
     try {
@@ -147,9 +152,9 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
             options={[["0", "不自动锁定"], ["15", "15 分钟"], ["30", "30 分钟"], ["120", "2 小时"]]} onUpdate={update} />
           <div className="preference-row"><strong>修改主密码</strong><button type="button" className="button" onClick={() => { setChanging((value) => !value); setError(""); }}>{changing ? "取消修改" : "修改"}</button></div>
           {changing && <form className="stack settings-password-form" onSubmit={changePassword}>
-            <label>当前主密码<input autoFocus name="current_password" type="password" autoComplete="current-password" minLength={9} maxLength={256} required /></label>
-            <label>新主密码<input name="new_password" type="password" autoComplete="new-password" minLength={9} maxLength={256} placeholder="至少 9 位" required /></label>
-            <label>确认新主密码<input name="confirm_password" type="password" autoComplete="new-password" minLength={9} maxLength={256} required /></label>
+            <label>当前主密码<input autoFocus name="current_password" type="password" autoComplete="current-password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} required /></label>
+            <label>新主密码<input name="new_password" type="password" autoComplete="new-password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} placeholder={`至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位`} required /></label>
+            <label>确认新主密码<input name="confirm_password" type="password" autoComplete="new-password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} required /></label>
             <button type="submit" className="button" disabled={passwordBusy}>{passwordBusy ? "正在保存…" : "保存新主密码"}</button>
           </form>}
           </>}

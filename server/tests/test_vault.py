@@ -147,19 +147,23 @@ def test_desktop_recovery_and_password_change_preserve_items(client, isolated_ap
     assert client.post("/api/vault/recovery/verify", json={"answers": [questions[0]["answer"]]}).status_code == 401
     result = client.post("/api/vault/recovery/verify", json={"answers": [q["answer"] for q in questions]})
     assert result.status_code == 200, result.text
-    reset = {"ticket": result.json()["ticket"], "new_master_password": "reset-test-only-password"}
+    reset = {"ticket": result.json()["ticket"], "new_master_password": "Reset6"}
+    assert client.put("/api/vault/recovery/reset", json={**reset, "new_master_password": "Short"}).status_code == 422
     assert client.put("/api/vault/recovery/reset", json=reset).status_code == 204
     assert client.put("/api/vault/recovery/reset", json=reset).status_code == 403
     assert client.get("/api/vault/items", headers=old_grant).status_code == 403
     assert desktop_unlock(client, MASTER_PASSWORD).status_code == 401
     assert client.put("/api/vault/profile/password", json={
-        "current_master_password": reset["new_master_password"], "new_master_password": "changed-test-only-password",
+        "current_master_password": reset["new_master_password"], "new_master_password": "Short",
+    }).status_code == 422
+    assert client.put("/api/vault/profile/password", json={
+        "current_master_password": reset["new_master_password"], "new_master_password": "Chang6",
     }).status_code == 204
-    new_grant = {"X-DBA-Vault-Token": desktop_unlock(client, "changed-test-only-password").json()["token"]}
+    new_grant = {"X-DBA-Vault-Token": desktop_unlock(client, "Chang6").json()["token"]}
     saved = client.get("/api/vault/items", headers=new_grant).json()["items"][0]
     assert saved["ciphertext"] == item["ciphertext"]
     assert saved["nonce"] == item["nonce"]
-    proof = master_proof(client, "changed-test-only-password")
+    proof = master_proof(client, "Chang6")
     key = client.post("/api/vault/backup/key", json=proof, headers=new_grant).json()["identity"]
     encrypted = client.get(f"/api/vault/backups/{backup}", headers=new_grant).json()["encrypted"]
     assert json.loads(decrypt(encrypted.encode(), [x25519.Identity.from_str(key)]))["items"][0]["ciphertext"] == item["ciphertext"]
@@ -306,7 +310,7 @@ def test_forgot_master_password_recovers_without_reencrypting_items(client: Test
     monkeypatch.setattr(vault_router.secrets, "choice", lambda _: "A")
     challenge = client.get("/api/vault/captcha").json()
     payload = {
-        "new_master_password": "test-only-new-vault-passphrase",
+        "new_master_password": "Vault6",
         "login_password": "wrong-login-password",
         "captcha_id": challenge["challenge_id"], "captcha_code": "AAAAA",
     }
@@ -318,6 +322,8 @@ def test_forgot_master_password_recovers_without_reencrypting_items(client: Test
 
     challenge = client.get("/api/vault/captcha").json()
     payload.update(captcha_id=challenge["challenge_id"], captcha_code="AAAAA")
+    assert client.put("/api/vault/profile/recover", json={**payload, "new_master_password": "Short"}).status_code == 422
+    assert client.put("/api/vault/profile/recover", json={**payload, "login_password": "Vault6"}).status_code == 422
     changed = client.put(
         "/api/vault/profile/recover",
         json=payload,
@@ -654,8 +660,10 @@ def test_offline_admin_recovery_rewraps_without_reencrypting_items(
         "/api/vault/items",
         json=encrypted_item(dek, "test-item-key-0001", bytes(range(12)), "test-value"),
     ).json()
-    answers = iter(["test-only-recovered-master", "test-only-recovered-master"])
+    answers = iter(["Short", "Short", "Vault6", "Vault6"])
     monkeypatch.setattr(admin.getpass, "getpass", lambda _: next(answers))
+    with pytest.raises(SystemExit, match="6 to 256 characters"):
+        admin.recover_vault("test-owner")
     admin.recover_vault("test-owner")
 
     with sqlite3.connect(test_db) as conn:
@@ -663,7 +671,7 @@ def test_offline_admin_recovery_rewraps_without_reencrypting_items(
         profile = conn.execute("SELECT * FROM vault_profiles WHERE user_id = 1").fetchone()
         item = conn.execute("SELECT ciphertext FROM vault_items WHERE user_id = 1").fetchone()
     recovered_kek = hash_secret_raw(
-        b"test-only-recovered-master", unb64(profile["kdf_salt"]),
+        b"Vault6", unb64(profile["kdf_salt"]),
         time_cost=profile["kdf_iterations"], memory_cost=profile["kdf_memory_kib"],
         parallelism=profile["kdf_parallelism"], hash_len=32, type=Type.ID,
     )

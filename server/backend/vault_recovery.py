@@ -20,6 +20,10 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from backend import database
 
 
+MIN_VAULT_MASTER_PASSWORD_LENGTH = 6
+MAX_VAULT_MASTER_PASSWORD_LENGTH = 256
+
+
 def _paths() -> tuple[Path, Path]:
     root = Path(database.DB_PATH).resolve().parent
     return root / ".vault_recovery_private.pem", root / ".vault_recovery_public.pem"

@@ -177,15 +177,24 @@ describe("vault complete loading, pagination and favorites", () => {
     fireEvent.click(await screen.findByRole("button", { name: "忘记密码" }));
     await screen.findByRole("img", { name: "本机验证码" });
     fireEvent.change(screen.getByLabelText("登录密码"), { target: { value: "LoginPass9!" } });
-    fireEvent.change(screen.getByLabelText("新保险箱主密码"), { target: { value: "NewMaster9!" } });
-    fireEvent.change(screen.getByLabelText("确认新主密码"), { target: { value: "NewMaster9!" } });
+    const newPassword = screen.getByLabelText("新保险箱主密码");
+    const confirmation = screen.getByLabelText("确认新主密码");
+    expect(newPassword).toHaveAttribute("minlength", "6");
+    expect(screen.getByLabelText("登录密码")).toHaveAttribute("minlength", "9");
+    fireEvent.change(newPassword, { target: { value: "Short" } });
+    fireEvent.change(confirmation, { target: { value: "Short" } });
     fireEvent.change(screen.getByPlaceholderText("输入 5 位验证码"), { target: { value: "AAAAA" } });
+    fireEvent.submit(newPassword.closest("form")!);
+    expect(screen.getByRole("alert")).toHaveTextContent("新主密码至少 6 位");
+    expect(requests).not.toContain("/api/vault/profile/recover");
+    fireEvent.change(newPassword, { target: { value: "Vault6" } });
+    fireEvent.change(confirmation, { target: { value: "Vault6" } });
     fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
     await screen.findByText("保险箱主密码已重置，请使用新密码解锁");
     expect(requests).toContain("/api/vault/profile/recover");
     const recoverCall = vi.mocked(fetch).mock.calls.find(([path]) => path === "/api/vault/profile/recover");
     expect(JSON.parse(String(recoverCall?.[1]?.body))).toMatchObject({
-      new_master_password: "NewMaster9!",
+      new_master_password: "Vault6",
       login_password: "LoginPass9!",
       captcha_id: "a".repeat(32),
       captcha_code: "AAAAA",

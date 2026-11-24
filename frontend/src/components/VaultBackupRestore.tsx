@@ -10,6 +10,7 @@ import type { VaultGrant } from "../vault/desktopVault";
 import { useReauthStatus } from "../vault/useReauthStatus";
 import { AppDialog } from "./AppDialog";
 import { DialogFocusBoundary } from "./DialogFocusBoundary";
+import { MIN_VAULT_MASTER_PASSWORD_LENGTH } from "../vault/masterPassword";
 import { playTaskStatusFeedback, SubmitMorph, useTaskStatusReducedMotion, type TaskStatusPhase } from "./TaskStatusButton";
 import { VaultBackupProgress, VaultBackupSteps, type VaultImportStep } from "./VaultBackupProgress";
 
@@ -478,7 +479,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
             {onOpenVault && <button type="button" className="button primary" onClick={() => { close(); onOpenVault(); }}>前往保险箱</button>}</div>
         </> : importing && importStep === 1 ? <form className="stack" onSubmit={verifyImport}>
           {userNeedsReauth && <label>登录密码<input name="login_password" type="password" autoComplete="current-password" required disabled={busy} /></label>}
-          <label>当前密码库主密码<input ref={stepFocus} name="master" type="password" autoComplete="current-password" minLength={9} maxLength={256} required disabled={busy} /></label>
+          <label>当前密码库主密码<input ref={stepFocus} name="master" type="password" autoComplete="current-password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} required disabled={busy} /></label>
           <div className="modal-actions"><VerifyButton phase={submitPhase} /></div>
         </form> : prepared ? <>
           <p ref={review} tabIndex={-1}>备份已通过校验，包含 <strong>{prepared.items.length}</strong> 条凭据。</p>
@@ -521,7 +522,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
           </>}
           {needsLegacyPassword && <label>旧版备份密码<input name="backup_password" type="password" autoComplete="off" minLength={9} maxLength={256} required disabled={busy} /></label>}
           {selected?.document.format === "dba-vault-backup-v1" && <p className="muted">此旧版文件使用备份时的密码库主密码。</p>}
-          {!importing && <label>当前密码库主密码<input name="master" type="password" autoComplete="current-password" minLength={9} maxLength={256} required disabled={busy} /></label>}
+          {!importing && <label>当前密码库主密码<input name="master" type="password" autoComplete="current-password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} required disabled={busy} /></label>}
           <div className="modal-actions">
             {importing ? <button type="submit" className="button primary" disabled={!canImport || busy || picking}>{busy ? "正在校验…" : "下一步"}</button>
               : <VerifyButton phase={submitPhase} />}</div>
