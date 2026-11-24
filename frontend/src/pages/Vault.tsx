@@ -7,6 +7,7 @@ import { CardsSkeleton, ContentSkeleton, EmptyState, ErrorState, LoadingState } 
 import { Pagination } from "../components/Pagination";
 import { EdgePasswordImport } from "../components/EdgePasswordImport";
 import { VaultCategoryInput } from "../components/VaultCategoryInput";
+import { playTaskStatusFeedback, SubmitMorph, useTaskStatusReducedMotion, type TaskStatusPhase } from "../components/TaskStatusButton";
 import {
   createVaultProfile, decryptSecret, encryptSecret, RecoveryPublicKey,
   unlockVault, VaultCipherItem, VaultProfile, VaultSecret,
@@ -548,7 +549,10 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
   const questions = useQuery({ queryKey: ["vault", "recovery-questions"], queryFn: desktopVaultApi.recoveryQuestions, staleTime: 0 });
   const [ticket, setTicket] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [resetPhase, setResetPhase] = useState<TaskStatusPhase>();
+  const reducedMotion = useTaskStatusReducedMotion();
+  const busy = verifying || Boolean(resetPhase);
   const dialog = useRef<HTMLDialogElement>(null);
   const offlineDialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -558,30 +562,34 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
   }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const form = new FormData(event.currentTarget);
     const next = String(form.get("new_master_password") ?? "");
     if (ticket && (next.length < 9 || next !== String(form.get("confirm_master_password") ?? ""))) {
       setError("新主密码至少 9 位，且两次输入必须一致");
       return;
     }
-    setBusy(true); setError("");
+    setError("");
+    if (ticket) setResetPhase("pending");
+    else setVerifying(true);
     try {
       if (!ticket) {
         const result = await desktopVaultApi.verify(form.getAll("answer").map(String));
         setTicket(result.ticket);
       } else {
-        await desktopVaultApi.reset(ticket, next);
+        await playTaskStatusFeedback(desktopVaultApi.reset(ticket, next), reducedMotion, () => setResetPhase("success"));
         await onChanged();
       }
     } catch (cause) {
       if (ticket && cause instanceof ApiError && (cause.status === 403 || cause.status === 409)) setTicket("");
       setError(cause instanceof Error ? cause.message : "重置失败，请重试");
     } finally {
-      setBusy(false);
+      setVerifying(false);
+      setResetPhase(undefined);
     }
   }
   return <><dialog ref={dialog} className="modal vault-password-modal vault-recovery-dialog" aria-labelledby="vault-recovery-title" onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
-    <div className="modal-header"><h2 id="vault-recovery-title">恢复保险箱主密码</h2><button type="button" className="icon-button modal-close" aria-label="关闭" autoFocus onClick={onClose}><X size={19} /></button></div>
+    <div className="modal-header"><h2 id="vault-recovery-title">恢复保险箱主密码</h2><button type="button" className="icon-button modal-close" aria-label="关闭" autoFocus disabled={busy} onClick={onClose}><X size={19} /></button></div>
     {questions.isLoading && <LoadingState label="正在读取密保问题" />}
     {questions.error && <ErrorState message="读取密保问题失败" retry={() => void questions.refetch()} />}
     {Boolean(questions.data?.questions.length) && <form key={ticket ? "reset" : "verify"} className="stack" onSubmit={submit}>
@@ -591,7 +599,9 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
       </> : <><p className="muted">验证密保答案后，即可设置新的主密码。</p>
         {questions.data!.questions.map((question, index) => <label key={question}>{question}<input name="answer" type="password" maxLength={256} autoComplete="off" required autoFocus={index === 0} /></label>)}
       </>}
-      <div className="modal-actions"><button type="button" className="button" onClick={onClose}>取消</button><button className="button primary" disabled={busy}>{busy ? "正在处理…" : ticket ? "确认重置" : "验证答案"}</button></div>
+      <div className="modal-actions">
+        {ticket ? <ResetMasterPasswordButton phase={resetPhase} /> : <button className="button primary" disabled={verifying}>{verifying ? "正在验证…" : "验证答案"}</button>}
+      </div>
     </form>}
     {error && <p className="alert error" role="alert">{error}</p>}
     {questions.data && !questions.data.questions.length && <p className="muted">此保险箱尚未设置密保问题，可通过下方的「其他方式」查看离线恢复步骤。</p>}
@@ -616,11 +626,19 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
   </>;
 }
 
+function ResetMasterPasswordButton({ phase, disabled }: { phase?: TaskStatusPhase; disabled?: boolean }) {
+  return <SubmitMorph submit primary phase={phase} disabled={disabled} accessibleLabel="确认重置"
+    feedback={phase === "pending" ? "正在重置主密码…" : phase === "success" ? "主密码已重置" : ""}>
+    <KeyRound size={17} />确认重置
+  </SubmitMorph>;
+}
+
 function ForgotMasterPasswordEditor({ onClose, onChanged }: { onClose: () => void; onChanged: () => Promise<void> }) {
   const verificationPasswordLabel = "登录密码";
   const [captcha, setCaptcha] = useState<CaptchaChallenge | null>(null);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [resetPhase, setResetPhase] = useState<TaskStatusPhase>();
+  const reducedMotion = useTaskStatusReducedMotion();
   async function refreshCaptcha() {
     try { setCaptcha(await api<CaptchaChallenge>("/api/vault/captcha")); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "验证码加载失败"); }
@@ -628,25 +646,38 @@ function ForgotMasterPasswordEditor({ onClose, onChanged }: { onClose: () => voi
   useEffect(() => { void refreshCaptcha(); }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (resetPhase) return;
     const form = new FormData(event.currentTarget);
     const next = String(form.get("new_master_password") ?? "");
     if (next.length < 9 || next !== String(form.get("confirm_master_password") ?? "")) { setError("新主密码至少 9 位，且两次输入必须一致"); return; }
     if (!captcha) { setError("请先获取验证码"); return; }
-    setBusy(true); setError("");
+    setResetPhase("pending"); setError("");
     try {
-      await api("/api/vault/profile/recover", { method: "PUT", body: jsonBody({
+      const request = api("/api/vault/profile/recover", { method: "PUT", body: jsonBody({
         new_master_password: next,
         login_password: String(form.get("login_password") ?? ""),
         captcha_id: captcha.challenge_id,
         captcha_code: String(form.get("captcha_code") ?? ""),
       }) });
+      await playTaskStatusFeedback(request, reducedMotion, () => setResetPhase("success"));
       await onChanged();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "主密码重置失败");
       await refreshCaptcha();
-    } finally { setBusy(false); }
+    } finally { setResetPhase(undefined); }
   }
-  return <div className="modal-backdrop"><section className="modal vault-password-modal" role="dialog" aria-modal="true" aria-labelledby="vault-password-title"><div className="modal-header"><div><h2 id="vault-password-title">重置保险箱主密码</h2></div><button className="icon-button modal-close" onClick={onClose} aria-label="关闭"><X size={19} /></button></div><p className="muted">验证{verificationPasswordLabel}和本机验证码后，才能重置保险箱主密码。</p><form className="form-grid" onSubmit={submit}><label className="full">{verificationPasswordLabel}<input name="login_password" type="password" minLength={9} autoComplete="current-password" required autoFocus /></label><label>新保险箱主密码<input name="new_master_password" type="password" minLength={9} autoComplete="new-password" required /></label><label>确认新主密码<input name="confirm_master_password" type="password" minLength={9} autoComplete="new-password" required /></label><label className="full">验证码<div className="captcha-row">{captcha ? <img src={captcha.image} alt="本机验证码" /> : <span className="captcha-placeholder">正在生成…</span>}<input name="captcha_code" minLength={5} maxLength={5} autoComplete="off" placeholder="输入 5 位验证码" required /><button type="button" className="icon-button" onClick={() => void refreshCaptcha()} aria-label="刷新验证码" title="刷新验证码"><RefreshCw size={17} /></button></div></label>{error && <div className="alert error full" role="alert">{error}</div>}<div className="modal-actions full"><button type="button" className="button" onClick={onClose}>取消</button><button className="button primary" disabled={busy || !captcha}><KeyRound size={17} />{busy ? "正在重置…" : "确认重置"}</button></div></form></section></div>;
+  return <div className="modal-backdrop"><section className="modal vault-password-modal" role="dialog" aria-modal="true" aria-labelledby="vault-password-title">
+    <div className="modal-header"><h2 id="vault-password-title">重置保险箱主密码</h2><button type="button" className="icon-button modal-close" disabled={Boolean(resetPhase)} onClick={onClose} aria-label="关闭"><X size={19} /></button></div>
+    <p className="muted">验证{verificationPasswordLabel}和本机验证码后，才能重置保险箱主密码。</p>
+    <form className="form-grid" onSubmit={submit}>
+      <label className="full">{verificationPasswordLabel}<input name="login_password" type="password" minLength={9} autoComplete="current-password" required autoFocus /></label>
+      <label>新保险箱主密码<input name="new_master_password" type="password" minLength={9} autoComplete="new-password" required /></label>
+      <label>确认新主密码<input name="confirm_master_password" type="password" minLength={9} autoComplete="new-password" required /></label>
+      <label className="full">验证码<div className="captcha-row">{captcha ? <img src={captcha.image} alt="本机验证码" /> : <span className="captcha-placeholder">正在生成…</span>}<input name="captcha_code" minLength={5} maxLength={5} autoComplete="off" placeholder="输入 5 位验证码" required /><button type="button" className="icon-button" onClick={() => void refreshCaptcha()} aria-label="刷新验证码" title="刷新验证码"><RefreshCw size={17} /></button></div></label>
+      {error && <div className="alert error full" role="alert">{error}</div>}
+      <div className="modal-actions full"><ResetMasterPasswordButton phase={resetPhase} disabled={!captcha} /></div>
+    </form>
+  </section></div>;
 }
 
 function SecretEditor({ current, categories, authorized, isCurrent, desktopVault, onClose, onSave }: { current?: Decrypted; categories: string[]; authorized: boolean; isCurrent: () => boolean; desktopVault: boolean; onClose: () => void; onSave: (secret: VaultSecret, current?: Decrypted) => Promise<void> }) {

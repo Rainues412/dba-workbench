@@ -38,7 +38,7 @@ export function TaskStatusButton({ completed = false, showIcon = true, phase, di
   </SubmitMorph>;
 }
 
-export function SubmitMorph({ phase, disabled, accessibleLabel, title, onClick, feedback, children, submit }: {
+export function SubmitMorph({ phase, disabled, accessibleLabel, title, onClick, feedback, children, submit, primary }: {
   phase?: TaskStatusPhase;
   disabled?: boolean;
   accessibleLabel: string;
@@ -47,9 +47,10 @@ export function SubmitMorph({ phase, disabled, accessibleLabel, title, onClick, 
   feedback: string;
   children: React.ReactNode;
   submit?: boolean;
+  primary?: boolean;
 }) {
   return <span className="task-morph-slot">
-    <button className="button small task-morph" type={submit ? "submit" : "button"} data-phase={phase}
+    <button className={`button small task-morph${primary && !phase ? " primary" : ""}`} type={submit ? "submit" : "button"} data-phase={phase}
       aria-label={accessibleLabel} title={title} aria-disabled={phase ? true : undefined} disabled={disabled}
       onClick={(event) => { if (phase) event.preventDefault(); else onClick?.(event.currentTarget); }}>
       <span className="task-morph-label" aria-hidden="true">{children}</span>

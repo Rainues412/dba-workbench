@@ -770,6 +770,7 @@ body:has(.desktop-shell) .profile-dialog { inset-block: 64px; max-height: calc(1
 .task-table td.row-actions, .task-morph-slot { --task-morph-size: 32px; }
 .task-table td.row-actions > .button { min-height: var(--task-morph-size); margin: .18rem 0 .18rem .38rem; vertical-align: middle; }
 .task-morph-slot { display: inline-grid; place-items: center; width: 4.15rem; margin: .18rem 0 .18rem .38rem; vertical-align: middle; flex: 0 0 auto; }
+.vault-password-modal .task-morph-slot { --task-morph-size: 36px; width: 7rem; margin: 0; }
 .button.small.task-morph { position: relative; display: inline-grid; place-items: center; width: 100%; height: var(--task-morph-size); min-height: var(--task-morph-size); padding: 0; overflow: hidden; transition: width 240ms ease-in-out, border-radius 240ms ease-in-out, background-color 150ms ease, border-color 150ms ease, color 150ms ease; }
 .button.task-morph[data-phase] { width: var(--task-morph-size); border-radius: 50%; cursor: default; transform: none; }
 .dashboard-task-list .task-morph-slot { --task-morph-size: 30px; width: 3.9rem; margin: 0; }
