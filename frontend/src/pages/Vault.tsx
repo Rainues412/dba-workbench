@@ -597,10 +597,10 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
       {ticket ? <>
         <label>新主密码<input name="new_master_password" type="password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} placeholder={`至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位`} autoComplete="new-password" required autoFocus /></label>
         <label>确认新主密码<input name="confirm_master_password" type="password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} autoComplete="new-password" required /></label>
-      </> : <><p className="muted">验证密保答案后，即可设置新的主密码。</p>
+      </> : <><p className="muted vault-recovery-description">验证密保答案后，即可设置新的主密码。</p>
         {questions.data!.questions.map((question, index) => <label key={question}>{question}<input name="answer" type="password" maxLength={256} autoComplete="off" required autoFocus={index === 0} /></label>)}
       </>}
-      <div className="modal-actions">
+      <div className="modal-actions vault-recovery-actions">
         {ticket ? <ResetMasterPasswordButton phase={resetPhase} /> : <button className="button primary" disabled={verifying}>{verifying ? "正在验证…" : "验证答案"}</button>}
       </div>
     </form>}
@@ -613,14 +613,20 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
         <h2 id="vault-offline-recovery-title">使用恢复密钥离线恢复</h2>
         <button type="button" className="icon-button modal-close" aria-label="关闭" onClick={() => offlineDialog.current?.close()}><X size={19} /></button>
       </div>
-      <p>如果你保留了与当前数据库匹配的管理员恢复私钥，可以在本机重置主密码。保险箱中原有的凭据会保留。</p>
+      <p>忘记主密码时，可使用与当前保险箱匹配的恢复私钥设置新主密码，原有凭据会保留。</p>
       <ol className="stack">
-        <li>右键单击系统托盘中的工作台图标，选择「退出」。</li>
-        <li>把 <code>.vault_recovery_private.pem</code> 放到目标 <code>workspace.db</code> 所在的目录。源码版默认为项目的 <code>server</code> 目录，安装版默认为 <code>%LOCALAPPDATA%\DBA Workbench\data</code>。</li>
-        <li>在项目的 <code>server</code> 目录打开 PowerShell。如果要恢复安装版或自定义目录的数据，先将 <code>DBA_DATA_DIR</code> 设置为目标数据库所在目录，再运行以下命令。
-          <pre className="vault-recovery-command"><code>{command}</code></pre>
+        <li><strong>完全退出 DBA 工作台。</strong></li>
+        <li><strong>放回恢复私钥</strong><br />将 <code>.vault_recovery_private.pem</code> 放入 <code>workspace.db</code> 所在文件夹。
+          <ul>
+            <li>源码版默认为项目的 <code>server</code> 文件夹。</li>
+            <li>安装版默认为 <code>%LOCALAPPDATA%\DBA Workbench\data</code>。</li>
+          </ul>
         </li>
-        <li>按提示输入两遍新主密码（至少 {MIN_VAULT_MASTER_PASSWORD_LENGTH} 位）。恢复成功后，重新启动工作台，用新主密码解锁保险箱。</li>
+        <li><strong>运行恢复命令</strong><br />在项目的 <code>server</code> 文件夹打开 PowerShell，依次执行以下命令。将第一行的路径替换为 <code>workspace.db</code> 所在文件夹的完整路径。
+          <pre className="vault-recovery-command"><code>{"$env:DBA_DATA_DIR = '数据库所在文件夹的完整路径'\n"}{command}</code></pre>
+          <small className="muted">命令需要项目源码及已安装项目依赖的 <code>.runtime\.venv</code>。</small>
+        </li>
+        <li><strong>设置新主密码</strong><br />按提示输入两遍新主密码（至少 {MIN_VAULT_MASTER_PASSWORD_LENGTH} 位）。成功后重新打开工作台，使用新主密码解锁。</li>
       </ol>
       <form method="dialog" className="modal-actions"><button className="button">返回</button></form>
     </dialog>
