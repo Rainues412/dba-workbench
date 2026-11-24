@@ -1,9 +1,9 @@
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   BookOpenText, Building2, LayoutDashboard,
-  Command, ListTodo, Moon, PackageOpen, PanelLeftClose, PanelLeftOpen, Plus,
-  ScrollText, Settings, ShieldCheck, Sun,
+  Command, ListTodo, PackageOpen, PanelLeftClose, PanelLeftOpen, Plus,
+  ScrollText, Settings, ShieldCheck,
 } from "lucide-react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
@@ -59,6 +59,7 @@ export function Shell() {
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     localStorage.getItem("dba-ui-theme") === "dark" ? "dark" : "light"
   );
+  const themeMaskId = useId();
   const current = navigation.find((item) => item.to === location.pathname) ?? navigation[0];
   const commands: WorkbenchCommand[] = [
     ...navigation.map(({ to, label, icon }) => ({ title: `打开${label}`, section: "导航", icon, run: () => navigate(to) })),
@@ -100,8 +101,20 @@ export function Shell() {
       aria-label={theme === "light" ? "切换到深色模式" : "切换到浅色模式"}
       title={theme === "light" ? "深色模式" : "浅色模式"}
     >
-      <Moon className="theme-toggle-icon theme-toggle-moon" size={18} aria-hidden="true" />
-      <Sun className="theme-toggle-icon theme-toggle-sun" size={18} aria-hidden="true" />
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+        <mask id={themeMaskId} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+          <rect width="24" height="24" fill="white" />
+          <circle className="theme-toggle-part theme-toggle-cutout" cx="15" cy="8.5" r="7.2" fill="black" />
+        </mask>
+        <g mask={`url(#${themeMaskId})`}>
+          <circle className="theme-toggle-part theme-toggle-disc" cx="12" cy="12" r="5" fill="currentColor" />
+        </g>
+        <path
+          className="theme-toggle-part theme-toggle-rays"
+          d="M12 2.5v2m0 15v2M2.5 12h2m15 0h2M5.3 5.3l1.4 1.4m10.6 10.6 1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"
+          fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"
+        />
+      </svg>
     </button>
     {desktopWindow && <DesktopWindowControls actions={desktopWindow} settingsAvailable={Boolean(session?.vault_password_only)} />}
   </>;
