@@ -19,6 +19,24 @@ function listResponse(path: string, row: Record<string, unknown>, total = 1) {
 }
 
 describe("review report CRUD regressions", () => {
+  it.each(["2026-11-27 18:30:45", "2026-11-27T18:30:45", "2026-11-27T18:30:45Z", "2026-11-28T02:30:45+08:00"])("shows task creation time %s in local time", async (created_at) => {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => listResponse(path, { id: 1, revision: 1, title: "本地时间任务", created_at })));
+    show(tasksConfig);
+    const instant = new Date("2026-11-27T18:30:45Z");
+    const parts = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(instant);
+    const part = (type: string) => parts.find((item) => item.type === type)!.value;
+    const expected = `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}`;
+    const row = await screen.findByRole("row", { name: /本地时间任务/ });
+    expect(within(row).getByText(expected)).toBeInTheDocument();
+  });
+
+  it.each(["2026-11-27", "invalid date", ""])("handles legacy or absent task creation time %s", async (created_at) => {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => listResponse(path, { id: 1, revision: 1, title: "旧任务时间", created_at })));
+    show(tasksConfig);
+    const row = await screen.findByRole("row", { name: /旧任务时间/ });
+    expect(within(row).getAllByRole("cell")[4]).toHaveTextContent(created_at || "—");
+  });
+
   it("keeps rows while paging and preserves them with a retry notice after a background failure", async () => {
     let resolveNext: ((response: Response) => void) | undefined;
     let failing = false;

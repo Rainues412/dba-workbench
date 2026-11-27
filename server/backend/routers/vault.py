@@ -881,10 +881,13 @@ def save_backup(request: Request, response: Response):
     try:
         with vault_backups.FILE_LOCK, get_db_ctx() as conn:
             vault_backups.prepare_directory(conn, user_id)
+            policy = vault_backups.settings(conn, user_id)
+            entries = vault_backups.entries(conn, user_id)
             filename = vault_backups.save(user_id, vault_backups.encrypted_snapshot(user_id, snapshot["items"], key))
+            vault_backups.prune(policy["retention"], entries)
         return {"filename": filename}
     except (ValueError, OSError, sqlite3.Error) as exc:
-        raise HTTPException(503, "无法写入密码库备份文件。") from exc
+        raise HTTPException(503, "无法完成密码库备份或清理多余备份，请检查备份目录。") from exc
 
 
 @router.patch("/backups/{filename}")
@@ -1050,9 +1053,11 @@ def restore_encrypted_backup(data: BackupRestore, request: Request):
                     if not key:
                         raise ValueError("Backup key unavailable")
                     backup = vault_backups.encrypted_snapshot(user_id, snapshot["items"], key)
+                    previous = vault_backups.entries(conn, user_id)
                     safety = vault_backups.save(user_id, backup, conn=conn, kind="safety")
+                    vault_backups.prune(5, previous, safety=True)
                 except (OSError, ValueError) as exc:
-                    raise HTTPException(503, "无法创建恢复前的安全备份，密码库保持原状。") from exc
+                    raise HTTPException(503, "无法完成恢复前的安全备份或清理，密码库保持原状。") from exc
 
             conn.execute("DELETE FROM vault_items WHERE user_id = ?", (user_id,))
             conn.executemany(
@@ -1065,7 +1070,14 @@ def restore_encrypted_backup(data: BackupRestore, request: Request):
                 (user_id, _digest(_backup_document(conn, user_id)), len(data.items)),
             )
             conn.commit()
-        except sqlite3.DatabaseError as exc:
+        except (sqlite3.DatabaseError, HTTPException) as exc:
+            conn.rollback()
+            if safety:
+                # The safety file survives a failed restore, so its type must too.
+                vault_backups._remember_kind(conn, user_id, vault_backups.existing_path(safety).stat(), "safety")
+                conn.commit()
+            if isinstance(exc, HTTPException):
+                raise
             raise HTTPException(503, "写入备份条目失败，密码库保持原状。") from exc
     if desktop_login_enabled():
         _set_auto_unlock_blocked(user_id, True)

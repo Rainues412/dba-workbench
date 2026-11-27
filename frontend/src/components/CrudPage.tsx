@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { format, isValid, parseISO } from "date-fns";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Archive, ArrowLeft, CalendarDays, CheckCircle2, ChevronDown, ChevronsUp, FolderOpen, Minus, PanelRight, Pencil, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router-dom";
@@ -635,7 +636,12 @@ function formatTaskCell(row: Entity, field: typeof taskColumns[number]["name"]) 
     const date = String(row.due_date);
     return <span className={`task-due-cell${row.is_overdue ? " overdue" : ""}`}><span><CalendarDays size={14} />{date}</span>{row.is_overdue ? <small>已逾期 {overdueDays(date)} 天</small> : null}</span>;
   }
-  return String(row.created_at ?? "") || <span className="muted">—</span>;
+  const value = String(row.created_at ?? "");
+  if (!value) return <span className="muted">—</span>;
+  // SQLite CURRENT_TIMESTAMP is UTC but omits its timezone suffix.
+  const timestamp = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value) ? `${value.replace(" ", "T")}Z` : value;
+  const date = parseISO(timestamp);
+  return isValid(date) && timestamp.includes("T") ? format(date, "yyyy-MM-dd HH:mm:ss") : value;
 }
 
 function overdueDays(value: string) {

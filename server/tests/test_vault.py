@@ -372,6 +372,7 @@ def test_backup_restore_preserves_current_items_on_conflict_or_write_failure(cli
                         BEGIN SELECT RAISE(ABORT, 'test-only write failure'); END;""")
     assert client.post("/api/vault/backup/restore", json=payload).status_code == 503
     assert client.get("/api/vault/backup").json() == existing
+    assert all(entry["kind"] == "safety" for entry in client.get("/api/vault/backups").json())
     with sqlite3.connect(path) as conn:
         conn.execute("DROP TRIGGER test_reject_restore")
 
@@ -464,13 +465,120 @@ def test_scheduled_portable_backup_respects_interval_and_retention(client, isola
         vault_router.run_scheduled_backups()
     files = client.get("/api/vault/backups").json()
     assert len([entry for entry in files if entry["kind"] == "auto"]) == 3
-    assert len([entry for entry in files if entry["kind"] == "manual"]) == 1
+    assert len(files) == 3
     verify_document(files[0])
     assert client.put("/api/vault/backup-settings", json={"interval_hours": 0, "retention": 3}).status_code == 200
     age_files()
     disabled = client.get("/api/vault/backups").json()
     vault_router.run_scheduled_backups()
     assert client.get("/api/vault/backups").json() == disabled
+
+
+def test_restore_safety_retention_keeps_latest_five_independently(client, isolated_app, monkeypatch):
+    import os
+    from backend import vault_backups
+
+    dek, _ = initialize_vault(client)
+    item = encrypted_item(dek, "test-item-key-0001", bytes(range(12)), "original-value")
+    assert client.post("/api/vault/items", json=item).status_code == 201
+    proof = master_proof(client, MASTER_PASSWORD)
+    assert client.post("/api/vault/backup-settings/prepare", json=proof).status_code == 204
+    assert client.post("/api/vault/backups").status_code == 201
+    manual = client.get("/api/vault/backups").json()[0]["filename"]
+    safety_files = []
+    for index in range(7):
+        current = client.get("/api/vault/backup").json()
+        payload = {**proof, "confirm": "RESTORE", "expected_digest": current["digest"], "items": current["items"]}
+        response = client.post("/api/vault/backup/restore", json=payload)
+        assert response.status_code == 200, response.text
+        filename = response.json()["safety_backup"]
+        safety_files.append(filename)
+        timestamp = 1_700_000_000 + index
+        os.utime(vault_backups.backup_root() / filename, (timestamp, timestamp))
+    files = client.get("/api/vault/backups").json()
+    assert [entry["filename"] for entry in files if entry["kind"] == "safety"] == list(reversed(safety_files[-5:]))
+    assert [entry["filename"] for entry in files if entry["kind"] == "manual"] == [manual]
+    before = files
+    def fail(*args, **kwargs):
+        raise OSError("test safety write failure")
+    monkeypatch.setattr(vault_backups, "save", fail)
+    assert client.post("/api/vault/backup/restore", json=payload).status_code == 503
+    assert client.get("/api/vault/backups").json() == before
+    assert client.get("/api/vault/backup").json() == current
+
+
+@pytest.mark.parametrize("trigger", ["manual", "auto"])
+def test_backup_retention_counts_manual_auto_and_legacy_but_keeps_safety(client, isolated_app, trigger):
+    import os
+    from datetime import datetime, timedelta, timezone
+
+    from backend import vault_backups
+    from backend.database import get_db_ctx
+
+    initialize_vault(client)
+    proof = master_proof(client, MASTER_PASSWORD)
+    assert client.post("/api/vault/backup-settings/prepare", json=proof).status_code == 204
+    assert client.put("/api/vault/backup-settings", json={"retention": 10}).status_code == 200
+    folder = vault_backups.backup_root()
+    assert client.post("/api/vault/backups").status_code == 201
+    manual = client.get("/api/vault/backups").json()[0]["filename"]
+    sample = vault_backups.read(manual)
+    # Include an old format and renamed files, with modification times independent of names.
+    legacy = folder / "旧版备份.json"
+    legacy.write_bytes(client.get("/api/vault/backup").content)
+    with vault_backups.FILE_LOCK, get_db_ctx() as conn:
+        auto = vault_backups.save(1, sample, conn=conn, kind="auto")
+        auto = vault_backups.rename(conn, 1, auto, "较新的自动备份")
+        safety = vault_backups.save(1, sample, conn=conn, kind="safety")
+        safety = vault_backups.rename(conn, 1, safety, "恢复前快照")
+        conn.commit()
+    now = datetime.now(timezone.utc)
+    for name, hours in [(legacy.name, 100), (manual, 80), (auto, 60), (safety, 120)]:
+        timestamp = (now - timedelta(hours=hours)).timestamp()
+        os.utime(folder / name, (timestamp, timestamp))
+    unrelated = folder / "说明.txt"
+    unrelated.write_text("keep", encoding="utf-8")
+    before = client.get("/api/vault/backups").json()
+    # Updating the policy does not delete anything; the next successful backup enforces it.
+    assert client.put("/api/vault/backup-settings", json={"retention": 3, "interval_hours": 0 if trigger == "manual" else 24}).status_code == 200
+    assert client.get("/api/vault/backups").json() == before
+    for _ in range(2):
+        if trigger == "manual":
+            assert client.post("/api/vault/backups").status_code == 201
+        else:
+            for entry in client.get("/api/vault/backups").json():
+                if entry["kind"] == "auto":
+                    timestamp = (now - timedelta(hours=60)).timestamp()
+                    os.utime(folder / entry["filename"], (timestamp, timestamp))
+            vault_router.run_scheduled_backups()
+        files = client.get("/api/vault/backups").json()
+        assert len([entry for entry in files if entry["kind"] != "safety"]) == 3
+        assert [entry["filename"] for entry in files if entry["kind"] == "safety"] == [safety]
+        assert (folder / safety).read_bytes() == sample
+        assert unrelated.read_text(encoding="utf-8") == "keep"
+    assert not legacy.exists()
+
+
+@pytest.mark.parametrize("trigger", ["manual", "auto"])
+def test_failed_backup_does_not_prune_existing_files(client, isolated_app, monkeypatch, trigger):
+    from backend import vault_backups
+
+    initialize_vault(client)
+    assert client.post("/api/vault/backup-settings/prepare", json=master_proof(client, MASTER_PASSWORD)).status_code == 204
+    for _ in range(4):
+        assert client.post("/api/vault/backups").status_code == 201
+    before = client.get("/api/vault/backups").json()
+    assert client.put("/api/vault/backup-settings", json={"retention": 3}).status_code == 200
+
+    def fail(*args, **kwargs):
+        raise OSError("test write failure")
+
+    monkeypatch.setattr(vault_backups, "save", fail)
+    if trigger == "manual":
+        assert client.post("/api/vault/backups").status_code == 503
+    else:
+        vault_router.run_scheduled_backups()
+    assert client.get("/api/vault/backups").json() == before
 
 
 def test_backup_names_and_deleting_the_last_file(client, isolated_app):

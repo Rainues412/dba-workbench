@@ -413,6 +413,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
           </select>
         </div>
       </div>
+      <p className="vault-backup-status">自动和手动备份合计保留最新 {policy.data.retention} 份，每次备份成功后清理；恢复前安全备份独立保留最新 5 份。</p>
       {initialized && !policy.data.portable_ready && <p className="vault-backup-status">下次正常解锁密码库时，工作台会自动准备备份密钥。</p>}
     </>}
     <div className="vault-backup-heading">

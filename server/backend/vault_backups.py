@@ -407,18 +407,16 @@ def entries(conn, user_id: int) -> list[dict]:
     return sorted(result, key=lambda entry: (entry["created_at"], entry["filename"]), reverse=True)
 
 
-def prune(retention: int, previous: list[dict]) -> None:
-    try:
-        folder = backup_root()
-        if not _safe_folder(folder):
-            return
-        older = [entry["filename"] for entry in previous if entry["kind"] == "auto" and entry["filename"].lower().endswith(".age")]
-        for filename in older[retention - 1:]:
-            path = folder / filename
-            if not path.is_symlink():
-                path.unlink(missing_ok=True)
-    except OSError:
-        logger.warning("Could not complete vault backup retention")
+def prune(retention: int, previous: list[dict], *, safety: bool = False) -> None:
+    """Keep room for a new backup in its independent retention group."""
+    folder = backup_root()
+    if not _safe_folder(folder):
+        raise OSError("Backup directory must not redirect to another location")
+    kinds = {"safety"} if safety else {"auto", "manual"}
+    older = [entry["filename"] for entry in previous if entry["kind"] in kinds]
+    for filename in older[max(0, retention - 1):]:
+        path = existing_path(filename)
+        path.unlink(missing_ok=True)
 
 
 def existing_path(filename: str) -> Path:
