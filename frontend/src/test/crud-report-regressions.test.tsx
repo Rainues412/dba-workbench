@@ -19,6 +19,56 @@ function listResponse(path: string, row: Record<string, unknown>, total = 1) {
 }
 
 describe("review report CRUD regressions", () => {
+  it("opens an in-app deletion confirmation and cancels without writing", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm");
+    const fetch = vi.fn(async (path: string) => listResponse(path, { id: 1, revision: 4, title: "交大rds磁盘扩容" }));
+    vi.stubGlobal("fetch", fetch);
+    show(tasksConfig);
+    const trigger = await screen.findByRole("button", { name: "删除" });
+    trigger.focus(); fireEvent.click(trigger);
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByText("交大rds磁盘扩容")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "取消" })).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(fetch.mock.calls.every((args) => !((args as unknown[])[1] as RequestInit)?.method)).toBe(true);
+    expect(nativeConfirm).not.toHaveBeenCalled();
+  });
+
+  it("prevents duplicate deletion and dismissal while pending and allows retry after failure", async () => {
+    let finish: (response: Response) => void = () => {};
+    const writes: RequestInit[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        writes.push(init);
+        return new Promise<Response>((resolve) => { finish = resolve; });
+      }
+      return listResponse(path, { id: 1, revision: 4, title: "待删除任务" });
+    }));
+    show(tasksConfig);
+    fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    const pending = screen.getByRole("button", { name: "正在删除…" });
+    expect(pending).toBeDisabled();
+    fireEvent.click(pending);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "取消" })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(writes).toHaveLength(1);
+    expect(new Headers(writes[0].headers).get("If-Match")).toBe("4");
+    await act(async () => finish(Response.json({ detail: "记录已变更，请刷新后重试" }, { status: 409 })));
+    expect(await screen.findByRole("alert")).toHaveTextContent("记录已变更，请刷新后重试");
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    await act(async () => finish(new Response(null, { status: 204 })));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByText("已删除“待删除任务”").closest('[role="status"]')).toBeInTheDocument();
+    expect(writes).toHaveLength(2);
+  });
+
   it.each(["2026-11-27 18:30:45", "2026-11-27T18:30:45", "2026-11-27T18:30:45Z", "2026-11-28T02:30:45+08:00"])("shows task creation time %s in local time", async (created_at) => {
     vi.stubGlobal("fetch", vi.fn(async (path: string) => listResponse(path, { id: 1, revision: 1, title: "本地时间任务", created_at })));
     show(tasksConfig);

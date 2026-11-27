@@ -17,6 +17,7 @@ import { ScanImport } from "./ScanImport";
 import { EntityDetails } from "./EntityDetails";
 import { CustomerDirectory, CustomerFields, CustomerProjectDrawer, CustomerProjectEditor, projectInCustomerList, customerProfilePayload, makeCustomerDraft, type ProjectSelection } from "./CustomerProjects";
 import { DateField } from "./DateField";
+import { DeleteConfirmation } from "./DeleteConfirmation";
 import { ContentSkeleton, EmptyState, ErrorState, TableSkeleton } from "./States";
 import { TaskStatusButton, playTaskStatusFeedback, useTaskStatusReducedMotion, type TaskStatusPhase } from "./TaskStatusButton";
 
@@ -86,6 +87,7 @@ function CrudContent({ config }: { config: CrudConfig }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [projectEdit, setProjectEdit] = useState<ProjectSelection | null>(null);
   const [creating, setCreating] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Entity | null>(null);
   const [notification, setNotification] = useState({ message: "", error: false });
   const notice = notification.message;
   const setNotice = useCallback((message: string, error = false) => setNotification({ message, error }), []);
@@ -381,15 +383,15 @@ function CrudContent({ config }: { config: CrudConfig }) {
   }
 
   async function remove(row: Entity) {
-    if (!window.confirm(`确定删除“${String(row[config.titleField] ?? "该记录")}”吗？`)) return;
-    try {
-      await entityApi.remove(config.path, row.id, row.revision);
-      if (previewId === row.id) changePreview(null, false);
-      setNotice("记录已删除");
-      await refresh();
-    } catch (reason) {
-      setNotice(reason instanceof ApiError ? reason.message : "删除失败", true);
-    }
+    setDeleteTarget(row);
+  }
+
+  async function confirmRemove(row: Entity) {
+    await entityApi.remove(config.path, row.id, row.revision);
+    if (previewId === row.id) changePreview(null, false);
+    setDeleteTarget(null);
+    setNotice(`已删除“${String(row[config.titleField] ?? "该记录")}”`);
+    void refresh();
   }
 
   async function quickUpdate(row: Entity, payload: Record<string, unknown>) {
@@ -522,6 +524,8 @@ function CrudContent({ config }: { config: CrudConfig }) {
         setNotice("项目已更新");
         void refresh();
       }} />}
+    {deleteTarget && <DeleteConfirmation name={String(deleteTarget[config.titleField] ?? "未命名记录")} module={config.title}
+      onClose={() => setDeleteTarget(null)} onConfirm={() => confirmRemove(deleteTarget)} />}
     {(creating || selectedId !== null) && <Editor
       key={creating ? "new" : `${selectedId}-${detail.data?.revision ?? "loading"}`}
       config={editorConfig}

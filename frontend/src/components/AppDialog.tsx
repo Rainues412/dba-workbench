@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { preferenceEvent } from "../preferences";
 
 // Keep desktop window controls available while the dialog blocks the workspace.
-export function AppDialog({ children, className, labelledBy, describedBy, onClose, initialFocus, dimBackground = true, inert = false }: {
+export function AppDialog({ children, className, labelledBy, describedBy, onClose, initialFocus, dimBackground = true, inert = false, role = "dialog" }: {
   children: ReactNode;
   className: string;
   labelledBy: string;
@@ -12,6 +12,7 @@ export function AppDialog({ children, className, labelledBy, describedBy, onClos
   initialFocus?: RefObject<HTMLElement | null>;
   dimBackground?: boolean;
   inert?: boolean;
+  role?: "dialog" | "alertdialog";
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
@@ -76,7 +77,7 @@ export function AppDialog({ children, className, labelledBy, describedBy, onClos
   return createPortal(<div className="app-dialog-layer" data-desktop={bounds.top > 0 ? "" : undefined} style={style} inert={inert} aria-hidden={inert || undefined}>
     {dimBackground && <div className="app-dialog-shade" aria-hidden="true" />}
     <div className="app-dialog-dismiss" aria-hidden="true" onPointerDown={(event) => { if (event.button === 0) close.current(); }} />
-    <dialog open data-app-dialog ref={dialog} className={className} aria-labelledby={labelledBy} aria-describedby={describedBy} tabIndex={-1}>
+    <dialog open data-app-dialog ref={dialog} className={className} role={role} aria-modal={role === "alertdialog" || undefined} aria-labelledby={labelledBy} aria-describedby={describedBy} tabIndex={-1}>
       {children}
     </dialog>
   </div>, document.body);
