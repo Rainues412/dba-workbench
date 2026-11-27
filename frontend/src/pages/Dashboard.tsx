@@ -121,7 +121,7 @@ export function Dashboard() {
         <div className="panel-title"><div><p className="eyebrow">DATABASE MIX</p><h2><Database size={18} />数据库类型分布</h2></div><small className="muted">脚本 + 知识</small></div>
         {distribution.error && <DashboardLoadError label="数据库分布" stale={Boolean(distribution.data)} retry={() => void distribution.refetch()} />}
         {distribution.isPending || (!metricsReady && !distribution.error) ? <SkeletonState label="正在加载数据库分布" className="database-distribution-grid">{Object.keys(databaseMeta).map((name) => <article className="database-distribution-item" key={name}><DatabaseLabel name={name} /><div className="database-bar-row"><SkeletonBlock className="skeleton-chart-bar" /><SkeletonBlock className="skeleton-chart-number" /></div></article>)}</SkeletonState>
-          : <div className="database-distribution-grid">{distribution.data?.map((item) => {
+          : <div className="database-distribution-grid" role="region" aria-label="数据库类型分布" tabIndex={0}>{distribution.data?.map((item) => {
           const meta = databaseMeta[item.name];
           const width = Math.max(item.count ? 8 : 0, item.count / largestDatabaseCount * 100);
           return <article className="database-distribution-item" key={item.name}>
