@@ -1019,6 +1019,7 @@ body:has(.desktop-shell) .profile-dialog { inset-block: 64px; max-height: calc(1
 .scan-import-footer { flex: 0 0 auto; justify-content: center; flex-wrap: wrap; padding: .75rem 1.35rem; border-top: 1px solid var(--border); background: var(--surface-soft); }
 .scan-import-footer .task-morph-slot { --task-morph-size: 40px; width: 140px; margin: 0; }
 .scan-import-rules:not(details) > strong { font-size: .85rem; }
+.scan-import-rules:not(details) > strong + p { margin-top: .65rem; }
 .scan-import-rules:not(details) > p { color: var(--muted); font-size: .8rem; line-height: 1.6; }
 :root[data-theme="dark"] .scan-import-dialog .button.primary { color: var(--bg); background: var(--primary); }
 :root[data-theme="dark"] .scan-import-dialog .button.primary:hover:not(:disabled) { color: var(--bg); background: var(--primary-strong); }
