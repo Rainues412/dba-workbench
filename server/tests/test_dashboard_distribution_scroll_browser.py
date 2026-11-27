@@ -51,7 +51,10 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                     visible: [...el.children].filter(row => row.getBoundingClientRect().top < el.getBoundingClientRect().bottom - 1).length })""")
                 expect(footer).to_contain_text(f"显示 1–{geometry['visible']} / 9 类")
                 expect(first.locator('.progress-track')).to_have_css("height", "5px")
-                assert label.evaluate("el => getComputedStyle(el).color") == first.evaluate("el => getComputedStyle(el).color")
+                assert label.evaluate("el => getComputedStyle(el).color") != first.evaluate("el => getComputedStyle(el).color")
+                if theme == "light":
+                    expect(label).to_have_css("color", "rgb(220, 38, 38)")
+                assert grid.locator('.database-label').evaluate_all("els => new Set(els.map(el => getComputedStyle(el).color)).size") >= 8
                 if width >= 941:
                     task_list = page.locator('.dashboard-task-list')
                     assert task_list.evaluate("el => el.scrollHeight > el.clientHeight")
@@ -60,6 +63,13 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                     tasks = page.locator('.task-panel').bounding_box()
                     assert abs(bounds['height'] - tasks['height']) < 1
                     assert tasks['height'] < 550
+                    spacing = page.locator('.dashboard-page').evaluate("""el => {
+                        const hero = el.querySelector('.dashboard-hero').getBoundingClientRect();
+                        const workspace = el.parentElement.getBoundingClientRect();
+                        return {left: hero.left-workspace.left, right: workspace.right-hero.right};
+                    }""")
+                    assert abs(spacing['left'] - min(36, max(18.4, width * .03))) < 1
+                    assert abs(spacing['right'] - min(36, max(18.4, width * .03))) < 1
                 assert geometry['scroll'] > geometry['client']
                 expect(footer).to_contain_text("向下滚动查看其余类型")
                 if width == 1920:

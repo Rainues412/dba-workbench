@@ -289,7 +289,7 @@ td.row-actions { justify-content: flex-end; white-space: nowrap; }
 .text-link:hover { text-decoration: underline; }
 
 /* Dashboard */
-.dashboard-page { padding-top: 1.6rem; }
+.dashboard-page { width: 100%; padding-top: 1.6rem; }
 .dashboard-hero { position: relative; isolation: isolate; min-height: 136px; display: flex; align-items: center; gap: 1rem; margin-bottom: 1.15rem; padding: clamp(1.25rem, 2vw, 1.75rem); overflow: hidden; border: 1px solid #315bad; border-radius: var(--radius-lg); color: #eaf1ff; background: radial-gradient(circle at 85% 20%, rgb(92 131 255 / 48%) 0, transparent 27%), linear-gradient(125deg, #1c3d7b, #2f5fcb 58%, #4b61d4); box-shadow: 0 8px 24px rgb(35 73 153 / 12%); }
 .dashboard-hero::before { content: ""; position: absolute; z-index: -1; inset: 0 0 0 43%; background-image: linear-gradient(rgb(218 235 255 / 7%) 1px, transparent 1px), linear-gradient(90deg, rgb(218 235 255 / 7%) 1px, transparent 1px); background-size: 32px 32px; mask-image: linear-gradient(90deg, transparent, #000 65%); pointer-events: none; }
 .hero-copy { position: relative; min-width: 0; max-width: 100%; }
@@ -351,8 +351,9 @@ td.row-actions { justify-content: flex-end; white-space: nowrap; }
 .database-distribution-item:hover { background: color-mix(in srgb, var(--distribution-color, var(--primary)) 8%, var(--surface)); }
 :root[data-theme="dark"] .database-distribution-item { background: color-mix(in srgb, var(--distribution-color, var(--primary)) 7%, var(--surface)); }
 :root[data-theme="dark"] .database-distribution-item:hover { background: color-mix(in srgb, var(--distribution-color, var(--primary)) 13%, var(--surface)); }
+:root[data-theme="dark"] .database-distribution-item > .database-label { color: color-mix(in srgb, var(--distribution-color) 65%, var(--text)) !important; }
 .database-distribution-item .database-logo { color: var(--distribution-color); }
-.database-distribution-item > .database-label { justify-self: start; color: var(--text) !important; background: transparent !important; }
+.database-distribution-item > .database-label { justify-self: start; background: transparent !important; }
 .database-label { display: inline-flex; align-items: center; max-width: 100%; gap: .5rem; padding: .28rem .55rem .28rem .3rem; border-radius: 8px; font-size: .7rem; }
 .database-label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .database-logo { display: grid; flex: 0 0 auto; place-items: center; width: 24px; height: 24px; }
