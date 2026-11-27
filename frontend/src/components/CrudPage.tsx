@@ -7,7 +7,7 @@ import type { LucideIcon } from "lucide-react";
 import { api, ApiError, Entity, entityApi, type Page } from "../api/client";
 import { usePreference } from "../preferences";
 import { CategoryNavigation } from "./CategoryNavigation";
-import { DatabaseLabel } from "./DatabaseLabel";
+import { DatabaseLabel, databaseName } from "./DatabaseLabel";
 import type { Classification, Facets } from "./CategoryNavigation";
 import { Pagination } from "./Pagination";
 import { LibraryPreview, LibraryRecords } from "./LibraryRecords";
@@ -71,7 +71,7 @@ function CrudContent({ config }: { config: CrudConfig }) {
   const [pageSize, setPageSize] = useState(10);
   const [keyword, setKeyword] = useState("");
   const [debouncedKeyword, setDebouncedKeyword] = useState("");
-  const database = config.classification ? searchParams.get("database") ?? "" : "";
+  const database = config.classification ? databaseName(searchParams.get("database") ?? "") : "";
   const category = config.classification?.categoryField ? searchParams.get("category") ?? "" : "";
   const [status, setStatus] = useState("");
   const [taskArchive, setTaskArchive] = useState(false);
@@ -299,7 +299,7 @@ function CrudContent({ config }: { config: CrudConfig }) {
         ...field,
         defaultValue: filters[field.name] || field.defaultValue,
         options: isClassification
-          ? [...new Set([...(field.options ?? []), ...(facets.data?.items ?? []).map((row) => String(row[field.name] ?? ""))].filter(Boolean))]
+          ? [...new Set([...(field.options ?? []), ...(facets.data?.items ?? []).map((row) => field.name === config.classification?.databaseField ? databaseName(String(row[field.name] ?? "")) : String(row[field.name] ?? ""))].filter(Boolean))]
           : field.options,
       };
     }),
@@ -605,7 +605,8 @@ function Editor({ config, item, loading, editing, useNativeDialog, loadError, on
 }
 
 function FieldInput({ field, value }: { field: Field; value: unknown }) {
-  const initial = value === null || value === undefined ? field.defaultValue ?? "" : String(value);
+  const raw = value === null || value === undefined ? field.defaultValue ?? "" : String(value);
+  const initial = ["db_type", "wb_db"].includes(field.name) ? databaseName(String(raw)) : raw;
   const options = [...new Set([...(field.options ?? []), String(initial)])];
   return <label className={field.type === "textarea" ? "full" : undefined}>{field.label}
     {field.type === "textarea" ? <textarea name={field.name} aria-label={field.label} defaultValue={String(initial)} rows={field.name === "content" ? 12 : 4} required={field.required} />

@@ -22,7 +22,7 @@ export function DatabaseFilter({ value, names, counts, total, onChange }: {
   const options = ["", ...names];
   const selected = Math.max(0, options.indexOf(value));
   const count = (name: string) => name ? counts.get(name) ?? 0 : total;
-  const nameLabel = (name: string) => name || "全部数据库";
+  const nameLabel = (name: string) => name || "全部";
   const optionId = (index: number) => `${listId}-${index}`;
 
   function show(index = selected) { setActive(index); setOpen(true); }
@@ -101,7 +101,7 @@ export function DatabaseFilter({ value, names, counts, total, onChange }: {
   }, [open, active, listId, position.maxHeight]);
 
   function label(name: string) {
-    return name ? <DatabaseLabel name={name} /> : <span className="database-filter-all"><Database size={17} aria-hidden="true" /><strong>全部数据库</strong></span>;
+    return name ? <DatabaseLabel name={name} /> : <span className="database-filter-all"><Database size={17} aria-hidden="true" /><strong>全部</strong></span>;
   }
   return <div className="library-database-select">
     <span id={labelId}>数据库</span>

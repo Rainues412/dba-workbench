@@ -16,7 +16,7 @@ class ArticleCreate(BaseModel):
     category: str = "待确认"
     tags: str = ""
     file_path: str = ""
-    wb_db: str = "通用"
+    wb_db: str = "其他"
 
 
 class ArticleUpdate(BaseModel):
@@ -57,8 +57,8 @@ def list_articles(
             conditions.append("tags LIKE ?")
             params.append(f"%{tag}%")
         if wb_db:
-            conditions.append("wb_db = ?")
-            params.append(wb_db)
+            conditions.append("(wb_db = ? OR (? = '其他' AND wb_db = '通用'))")
+            params.extend([wb_db, wb_db])
         if favorite_only:
             conditions.append("is_favorite = 1")
 

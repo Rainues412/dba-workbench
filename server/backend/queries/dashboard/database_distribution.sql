@@ -7,12 +7,13 @@ WITH database_types(name, sort_order) AS (
         ('Linux', 5),
         ('Redis', 6),
         ('MongoDB', 7),
-        ('其他', 8)
+        ('Windows', 8),
+        ('其他', 9)
 ),
 database_counts AS (
     SELECT
         CASE
-            WHEN db_type IN ('Oracle', 'MySQL', 'PostgreSQL', 'SQL Server', 'Linux', 'Redis', 'MongoDB')
+            WHEN db_type IN ('Oracle', 'MySQL', 'PostgreSQL', 'SQL Server', 'Linux', 'Redis', 'MongoDB', 'Windows')
             THEN db_type ELSE '其他'
         END AS name,
         COUNT(*) AS item_count
@@ -21,7 +22,7 @@ database_counts AS (
     UNION ALL
     SELECT
         CASE
-            WHEN wb_db IN ('Oracle', 'MySQL', 'PostgreSQL', 'SQL Server', 'Linux', 'Redis', 'MongoDB')
+            WHEN wb_db IN ('Oracle', 'MySQL', 'PostgreSQL', 'SQL Server', 'Linux', 'Redis', 'MongoDB', 'Windows')
             THEN wb_db ELSE '其他'
         END AS name,
         COUNT(*) AS item_count

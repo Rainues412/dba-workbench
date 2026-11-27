@@ -13,7 +13,7 @@ router = APIRouter()
 class ScriptCreate(BaseModel):
     title: str
     description: str = ""
-    db_type: str = "通用"
+    db_type: str = "其他"
     tags: str = ""
     content: str = ""
     file_path: str = ""
@@ -53,8 +53,8 @@ def list_scripts(
             conditions.append("title_matches(title, ?) = 1")
             params.append(keyword.strip())
         if db_type:
-            conditions.append("db_type = ?")
-            params.append(db_type)
+            conditions.append("(db_type = ? OR (? = '其他' AND db_type = '通用'))")
+            params.extend([db_type, db_type])
         if wb_type:
             conditions.append("wb_type = ?")
             params.append(wb_type)

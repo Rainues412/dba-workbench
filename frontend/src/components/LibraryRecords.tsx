@@ -5,7 +5,7 @@ import { FileText, FolderOpen, Maximize2, Minimize2, Pencil, Pin, Trash2, X } fr
 import screenfull from "screenfull";
 import { api, Entity } from "../api/client";
 import type { CrudConfig } from "./CrudPage";
-import { DatabaseLabel } from "./DatabaseLabel";
+import { DatabaseLabel, databaseName } from "./DatabaseLabel";
 import { EntityDetails } from "./EntityDetails";
 import { LocalFileLinks } from "./LocalFileLinks";
 import { CopyFeedbackButton } from "./CopyFeedbackButton";
@@ -309,7 +309,7 @@ export function LibraryPreview({ config, id, open = true, editorOpen, onClose, o
       </div>
       {showDocumentInfo && row && <aside className="script-inspector" aria-label="文档信息">
         <h3>文档信息</h3>
-        <dl><dt>版本</dt><dd>{String(row.version || "—")}</dd><dt>数据库</dt><dd>{String(row.db_type || "—")}</dd>
+        <dl><dt>版本</dt><dd>{String(row.version || "—")}</dd><dt>数据库</dt><dd>{databaseName(String(row.db_type || "—"))}</dd>
           <dt>更新于</dt><dd>{String(row.updated_at || "—").replace("T", " ").slice(0, 16)}</dd></dl>
         <h3>最近查看</h3>
         {recentViews.isError ? <p className="muted">暂时无法读取最近查看。</p> : recentViews.data?.length

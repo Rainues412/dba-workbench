@@ -8,4 +8,13 @@ describe("database label palette", () => {
     expect(databaseMeta.MongoDB.tint).not.toBe(databaseMeta.MySQL.tint);
     expect(databaseMeta.MongoDB.color).not.toBe(databaseMeta["其他"].color);
   });
+  it("gives Windows a distinct color and tint from every other category", () => {
+    const windows = databaseMeta.Windows;
+    expect(windows.icon).toBeTruthy();
+    for (const [name, meta] of Object.entries(databaseMeta)) {
+      if (name === "Windows") continue;
+      expect(windows.color).not.toBe(meta.color);
+      expect(windows.tint).not.toBe(meta.tint);
+    }
+  });
 });

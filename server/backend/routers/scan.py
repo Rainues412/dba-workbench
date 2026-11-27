@@ -39,6 +39,7 @@ DB_MAP = {
     "postgresql": "PostgreSQL", "postgres": "PostgreSQL", "pgsql": "PostgreSQL",
     "sqlserver": "SQL Server", "mssql": "SQL Server", "sql_server": "SQL Server",
     "linux": "Linux",
+    "windows": "Windows",
     "redis": "Redis",
     "mongodb": "MongoDB", "mongo": "MongoDB",
 }
@@ -194,7 +195,7 @@ def guess_script_type(path: Path) -> str:
         for kw in keywords:
             if kw in name:
                 return db_type
-    return "通用"
+    return "其他"
 
 
 class ScanRequest(BaseModel):
@@ -264,7 +265,7 @@ def _scan_dir(base: Path, known: set[str], seen: set[str], already_indexed: dict
         elif kind == "script":
             # For scripts, also check filename keywords for more precise classification
             script_db = guess_script_type(fp)
-            if script_db != "通用":
+            if script_db != "其他":
                 entry["db_type"] = script_db
         elif kind == "article":
             # Detect category for documents
@@ -310,7 +311,7 @@ class CommitItem(BaseModel):
     path: str
     size_mb: float = 0
     res_kind: str = "其他"
-    db_type: str = "通用"
+    db_type: str = "其他"
     category: str = "学习笔记"
     tags: list[str] = Field(default_factory=list)
     notes: str = ""

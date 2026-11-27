@@ -30,7 +30,7 @@ describe("classification editor", () => {
     fireEvent.change(within(dialog).getByLabelText("标题", { exact: true }), { target: { value: "待整理的新文档" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(JSON.parse(String(writes[0].body))).toMatchObject({ title: "待整理的新文档", category: "待确认", wb_db: "通用" });
+    expect(JSON.parse(String(writes[0].body))).toMatchObject({ title: "待整理的新文档", category: "待确认", wb_db: "其他" });
   });
 
   for (const config of [articlesConfig, scriptsConfig]) {

@@ -21,7 +21,7 @@ pub struct ResourceFilter {
 
 const WHERE: &str = "WHERE (?1 = '' OR title_matches(name, ?1)) AND (?2 = '' OR kind = ?2)
     AND (?3 = '' OR category = ?3) AND (?4 = '' OR tags LIKE '%' || ?4 || '%')
-    AND (?5 = '' OR wb_db = ?5) AND (NOT ?6 OR is_favorite = 1)";
+    AND (?5 = '' OR wb_db = ?5 OR (?5 = '其他' AND wb_db = '通用')) AND (NOT ?6 OR is_favorite = 1)";
 
 fn list(conn: &Connection, filter: ResourceFilter) -> Result<Value> {
     register_title_matching(conn)?;
@@ -103,7 +103,7 @@ fn create(conn: &Connection, input: ResourceInput) -> Result<Value> {
         params![name, input.kind.as_deref().unwrap_or("安装包"), input.path.unwrap_or_default(),
             input.url.unwrap_or_default(), input.version.unwrap_or_default(), input.size_mb.unwrap_or_default(),
             input.category.unwrap_or_default(), input.tags.unwrap_or_default(), input.notes.unwrap_or_default(),
-            input.wb_db.as_deref().unwrap_or("通用")],
+            input.wb_db.as_deref().unwrap_or("其他")],
     )?;
     detail(conn, conn.last_insert_rowid())
 }

@@ -65,7 +65,7 @@ describe("database icon select", () => {
     fireEvent.keyDown(combo, { key: "Home" });
     fireEvent.keyDown(combo, { key: "Tab" });
     expect(change).toHaveBeenLastCalledWith("", "");
-    expect(combo).toHaveTextContent("全部数据库");
+    expect(combo).toHaveTextContent("全部");
   });
 
   it("closes on outside click or focus without changing the selection", () => {
@@ -80,4 +80,24 @@ describe("database icon select", () => {
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(change).not.toHaveBeenCalled();
   });
+});
+
+
+it("merges generic records into Other and keeps Windows separate", () => {
+  const change = vi.fn();
+  render(<CategoryNavigation classification={{ databaseField: "wb_db", categoryField: "kind", categoryLabel: "类型" }}
+    database="其他" category="" onChange={change} data={{ total: 9, items: [
+      { wb_db: "通用", kind: "工具", count: 2 }, { wb_db: "其他", kind: "工具", count: 3 },
+      { wb_db: "Windows", kind: "安装包", count: 4 },
+    ] }} loading={false} error={false} retry={() => undefined} />);
+  const combo = screen.getByRole("combobox", { name: "筛选数据库" });
+  expect(combo).toHaveAttribute("title", "其他（5）");
+  expect(screen.getByRole("button", { name: "工具5" })).toBeInTheDocument();
+  fireEvent.click(combo);
+  expect(screen.queryByRole("option", { name: /通用/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "全部（9）" })).toBeInTheDocument();
+  const windows = screen.getByRole("option", { name: "Windows（4）" });
+  expect(windows.querySelector("img")).toHaveAttribute("src", databaseMeta.Windows.icon);
+  fireEvent.click(windows);
+  expect(change).toHaveBeenCalledWith("Windows", "");
 });

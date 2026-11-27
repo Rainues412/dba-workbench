@@ -42,7 +42,7 @@ impl Library {
         match self {
             Self::Scripts => &[
                 ("description", ""),
-                ("db_type", "通用"),
+                ("db_type", "其他"),
                 ("tags", ""),
                 ("content", ""),
                 ("file_path", ""),
@@ -54,7 +54,7 @@ impl Library {
                 ("category", "待确认"),
                 ("tags", ""),
                 ("file_path", ""),
-                ("wb_db", "通用"),
+                ("wb_db", "其他"),
             ],
         }
     }
@@ -90,7 +90,7 @@ fn list(conn: &Connection, library: Library, user_id: i64, filter: Filter) -> Re
     };
     let conditions = format!(
         "WHERE (?1 = '' OR title_matches(title, ?1))
-        AND (?2 = '' OR {database} = ?2) AND (?3 = '' OR {category} = ?3)
+        AND (?2 = '' OR {database} = ?2 OR (?2 = '其他' AND {database} = '通用')) AND (?3 = '' OR {category} = ?3)
         AND (?4 = '' OR tags LIKE '%' || ?4 || '%') AND (NOT ?5 OR is_favorite = 1)"
     );
     let total: i64 = conn.query_row(

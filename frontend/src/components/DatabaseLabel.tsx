@@ -1,3 +1,4 @@
+import windowsIcon from "../assets/database/windows.svg";
 import linuxIcon from "../assets/database/linux.svg";
 import mysqlIcon from "../assets/database/mysql.svg";
 import mongodbIcon from "../assets/database/mongodb.svg";
@@ -14,10 +15,14 @@ export const databaseMeta: Record<string, { color: string; tint: string; icon?: 
   Linux: { color: "#f59e0b", tint: "#fffbeb", icon: linuxIcon },
   Redis: { color: "#dc2626", tint: "#fef2f2" },
   MongoDB: { color: "#00684a", tint: "#e8f7f0", icon: mongodbIcon },
+  Windows: { color: "#7c3aed", tint: "#f5f3ff", icon: windowsIcon },
   其他: { color: "#64748b", tint: "#f1f5f9", icon: otherIcon },
 };
 
+export const databaseName = (name: string) => name === "通用" ? "其他" : name;
+
 export function DatabaseLabel({ name }: { name: string }) {
+  name = databaseName(name);
   const meta = databaseMeta[name] ?? databaseMeta["其他"];
   return <span className="database-label" title={name} style={{ color: meta.color, background: meta.tint }}>
     <span className="database-logo" aria-hidden="true">

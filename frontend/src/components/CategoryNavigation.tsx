@@ -1,5 +1,5 @@
 import { FolderOpen, Layers3, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { databaseMeta } from "./DatabaseLabel";
+import { databaseMeta, databaseName } from "./DatabaseLabel";
 import { DatabaseFilter } from "./DatabaseFilter";
 import { ErrorState, SkeletonBlock, SkeletonState } from "./States";
 import { motion } from "motion/react";
@@ -27,11 +27,12 @@ export function CategoryNavigation({ classification, data, loading, error, retry
   collapsed?: boolean;
   onToggle?: () => void;
 }) {
+  database = databaseName(database);
   const { databaseField, categoryField, categoryLabel } = classification;
   const databaseCounts = new Map<string, number>();
   const categoryCounts = new Map<string, number>();
   for (const row of data?.items ?? []) {
-    const db = String(row[databaseField] ?? "");
+    const db = databaseName(String(row[databaseField] ?? ""));
     const count = Number(row.count);
     if (db) databaseCounts.set(db, (databaseCounts.get(db) ?? 0) + count);
     if (categoryField && (!database || db === database)) {

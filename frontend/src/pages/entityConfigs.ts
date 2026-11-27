@@ -7,7 +7,7 @@ export const scriptsConfig: CrudConfig = {
   fileLinks: { pathField: "file_path", openMode: "edit", openLabel: "打开脚本" },
   titleField: "title",
   fields: [
-    { name: "title", label: "名称", required: true }, { name: "db_type", label: "数据库", defaultValue: "通用", options: ["Oracle", "MySQL", "PostgreSQL", "SQL Server", "Linux", "Redis", "通用", "其他"] },
+    { name: "title", label: "名称", required: true }, { name: "db_type", label: "数据库", defaultValue: "其他", options: ["Oracle", "MySQL", "PostgreSQL", "SQL Server", "Linux", "Redis", "MongoDB", "Windows", "其他"] },
     { name: "wb_type", label: "类型", type: "select", defaultValue: "其他", options: ["巡检", "备份", "部署", "监控", "性能", "其他"] }, { name: "tags", label: "标签" },
     { name: "file_path", label: "文件路径" }, { name: "description", label: "说明", type: "textarea" },
     { name: "content", label: "脚本正文", type: "textarea" },
@@ -20,7 +20,7 @@ export const articlesConfig: CrudConfig = {
   fileLinks: { pathField: "file_path", openMode: "open", openLabel: "打开文档" },
   titleField: "title",
   fields: [
-    { name: "title", label: "标题", required: true }, { name: "wb_db", label: "数据库", defaultValue: "通用", options: ["Oracle", "MySQL", "PostgreSQL", "SQL Server", "Linux", "Redis", "MongoDB", "Windows", "通用", "其他"] },
+    { name: "title", label: "标题", required: true }, { name: "wb_db", label: "数据库", defaultValue: "其他", options: ["Oracle", "MySQL", "PostgreSQL", "SQL Server", "Linux", "Redis", "MongoDB", "Windows", "其他"] },
     { name: "category", label: "分类", type: "select", defaultValue: "待确认", options: ["原理与SQL", "安装与升级", "日常管理", "备份与恢复", "高可用与同步", "故障排查", "性能优化", "安全与权限", "迁移与改造", "监控与巡检", "规范与应急", "工具与环境", "综合资料", "待确认"] }, { name: "tags", label: "标签" },
     { name: "file_path", label: "文件路径" }, { name: "summary", label: "摘要", type: "textarea" },
     { name: "content", label: "正文", type: "textarea" },
@@ -35,7 +35,7 @@ export const resourcesConfig: CrudConfig = {
   fields: [
     { name: "name", label: "名称", required: true }, { name: "kind", label: "类型", type: "select", defaultValue: "安装包", options: ["安装包", "软件工具", "驱动/固件", "文档资料", "脚本工具", "网址", "其他"] },
     { name: "path", label: "本地路径" }, { name: "url", label: "网址", type: "url" }, { name: "version", label: "版本" },
-    { name: "size_mb", label: "大小（MB）", type: "number" }, { name: "category", label: "分类" }, { name: "wb_db", label: "数据库", defaultValue: "通用", options: ["Oracle", "MySQL", "PostgreSQL", "SQL Server", "Linux", "Redis", "通用", "其他"] },
+    { name: "size_mb", label: "大小（MB）", type: "number" }, { name: "category", label: "分类" }, { name: "wb_db", label: "数据库", defaultValue: "其他", options: ["Oracle", "MySQL", "PostgreSQL", "SQL Server", "Linux", "Redis", "MongoDB", "Windows", "其他"] },
     { name: "tags", label: "标签" }, { name: "notes", label: "备注", type: "textarea" },
   ],
 };

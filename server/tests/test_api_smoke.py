@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 
@@ -38,6 +40,7 @@ def test_home_and_empty_dashboard(client: TestClient) -> None:
         {"name": "Linux", "count": 0},
         {"name": "Redis", "count": 0},
         {"name": "MongoDB", "count": 0},
+        {"name": "Windows", "count": 0},
         {"name": "其他", "count": 0},
     ]
 
@@ -88,6 +91,8 @@ def test_database_distribution_combines_scripts_and_articles(client: TestClient)
     assert client.post("/api/articles/", json={"title": "MongoDB note", "wb_db": "MongoDB"}).status_code == 200
     assert client.post("/api/articles/", json={"title": "Unknown note", "wb_db": "DB2"}).status_code == 200
 
+    assert client.post("/api/articles/", json={"title": "Windows note", "wb_db": "Windows"}).status_code == 200
+    assert client.post("/api/scripts/", json={"title": "Legacy generic", "db_type": "通用"}).status_code == 200
     response = client.get("/api/dashboard/database-distribution")
     assert response.status_code == 200
     assert {item["name"]: item["count"] for item in response.json()} == {
@@ -98,7 +103,8 @@ def test_database_distribution_combines_scripts_and_articles(client: TestClient)
         "Linux": 0,
         "Redis": 1,
         "MongoDB": 2,
-        "其他": 1,
+        "Windows": 1,
+        "其他": 2,
     }
 
 
@@ -319,3 +325,21 @@ def test_dashboard_tasks_sort_by_overdue_priority_status_and_deadline(client: Te
     assert response.status_code == 200
     result = client.get("/api/dashboard/recent-tasks").json()
     assert [row["title"] for row in result] == expected
+
+
+@pytest.mark.parametrize("module,field,title", [
+    ("scripts", "db_type", "title"),
+    ("articles", "wb_db", "title"),
+    ("resources", "wb_db", "name"),
+])
+def test_other_filter_includes_legacy_generic_records(client, module, field, title):
+    path = f"/api/{module}/"
+    legacy = client.post(path, json={title: "legacy generic", field: "通用"}).json()
+    current = client.post(path, json={title: "new other"}).json()
+    assert current[field] == "其他"
+    client.post(path, json={title: "Windows item", field: "Windows"})
+    listing = client.get(path, params={field: "其他", "page_size": 1}).json()
+    assert listing["total"] == 2
+    assert listing["pages"] == 2
+    rows = listing["items"] + client.get(path, params={field: "其他", "page_size": 1, "page": 2}).json()["items"]
+    assert {row["id"] for row in rows} == {legacy["id"], current["id"]}

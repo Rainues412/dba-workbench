@@ -18,7 +18,7 @@ def test_database_icons_and_keyboard_filter(live_server, tmp_path, module, label
     category = "巡检" if module == "scripts" else "安装包" if module == "resources" else "安装部署"
     custom = "自定义数据库-" + "长名称" * 18
     custom_category = "自定义分类-" + "长类别" * 18
-    for database in ["Oracle", "MySQL", "MongoDB", "其他", custom]:
+    for database in ["Oracle", "MySQL", "MongoDB", "Windows", "通用", "其他", custom]:
         client.post(f"/api/{module}/", json={title_field: f"{database}记录", db_field: database, category_field: custom_category if database == custom else category}, headers=headers).raise_for_status()
     with sync_playwright() as playwright:
         browser = _edge(playwright)
@@ -47,11 +47,15 @@ def test_database_icons_and_keyboard_filter(live_server, tmp_path, module, label
                 page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
                 combo.click()
                 popup = page.get_by_role("listbox", name="数据库", exact=True)
-                for database in ["Oracle", "MySQL", "PostgreSQL", "SQL Server", "Linux", "Redis", "MongoDB", "其他", custom]:
-                    count = 1 if database in ["Oracle", "MySQL", "MongoDB", "其他", custom] else 0
+                for database in ["Oracle", "MySQL", "PostgreSQL", "SQL Server", "Linux", "Redis", "MongoDB", "Windows", "其他", custom]:
+                    count = 2 if database == "其他" else 1 if database in ["Oracle", "MySQL", "MongoDB", "Windows", custom] else 0
                     option = popup.get_by_role("option", name=f"{database}（{count}）", exact=True)
                     expect(option.locator(".database-logo")).to_have_count(1)
                     assert option.locator(".database-logo img, .database-logo svg").count() == 1
+                expect(popup.get_by_role("option", name="通用", exact=True)).to_have_count(0)
+                windows = popup.get_by_role("option", name="Windows（1）", exact=True)
+                expect(windows.locator("img")).to_have_js_property("complete", True)
+                assert windows.locator("img").evaluate("image => image.naturalWidth > 0")
                 mysql = popup.get_by_role("option", name="MySQL（1）", exact=True)
                 expect(mysql.locator("img")).to_have_js_property("complete", True)
                 assert mysql.locator("img").evaluate("image => image.naturalWidth > 0")
@@ -68,6 +72,13 @@ def test_database_icons_and_keyboard_filter(live_server, tmp_path, module, label
                 expect(combo).to_have_attribute("title", "Oracle（1）")
                 active.get_by_role("button", name="清除分类", exact=True).hover()
                 page.screenshot(animations="disabled", path=str(tmp_path / f"{module}-active-filters-{theme}-{width}.png"))
+            _select_database(page, "其他")
+            expect(page.locator(".library-record-list")).to_contain_text("通用记录")
+            expect(page.locator(".library-record-list")).to_contain_text("其他记录")
+            expect(page.locator(".library-record-list .database-label")).to_have_text(["其他", "其他"])
+            _select_database(page, "Windows")
+            expect(page.locator(".library-record-list")).to_contain_text("Windows记录")
+            _select_database(page, "Oracle")
             combo.press("ArrowDown")
             combo.press("ArrowDown")
             combo.press("Enter")
@@ -78,7 +89,7 @@ def test_database_icons_and_keyboard_filter(live_server, tmp_path, module, label
             expect(combo).to_be_focused()
             combo.press("Home")
             combo.press("Enter")
-            expect(combo).to_have_attribute("title", "全部数据库（5）")
+            expect(combo).to_have_attribute("title", "全部（7）")
             combo.click()
             popup = page.get_by_role("listbox", name="数据库", exact=True)
             popup.get_by_role("option", name=f"{custom}（1）", exact=True).click()
@@ -95,9 +106,9 @@ def test_database_icons_and_keyboard_filter(live_server, tmp_path, module, label
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             active.get_by_role("button", name="清除分类", exact=True).click()
             expect(active).to_have_count(0)
-            expect(combo).to_have_attribute("title", "全部数据库（5）")
-            expect(page.locator(".library-record")).to_have_count(5)
-            categories.get_by_role("button", name=category + " 4", exact=True).click()
+            expect(combo).to_have_attribute("title", "全部（7）")
+            expect(page.locator(".library-record")).to_have_count(7)
+            categories.get_by_role("button", name=category + " 6", exact=True).click()
             page.reload(wait_until="networkidle")
             expect(active.locator(".database-label")).to_have_count(0)
             expect(active.locator(".active-classification-category")).to_have_text(category)
@@ -113,7 +124,7 @@ def test_database_icons_and_keyboard_filter(live_server, tmp_path, module, label
             assert not parse_qs(urlparse(page.url).query)
             page.reload(wait_until="networkidle")
             expect(active).to_have_count(0)
-            expect(page.locator(".library-record")).to_have_count(5)
+            expect(page.locator(".library-record")).to_have_count(7)
             page.set_viewport_size({"width": 1440, "height": 360})
             combo.click()
             popup = page.get_by_role("listbox", name="数据库", exact=True)
@@ -200,6 +211,36 @@ def test_database_dropdown_keeps_page_position_on_long_lists(live_server, tmp_pa
             popup = page.get_by_role("listbox", name="数据库", exact=True)
             assert popup.evaluate("element => element.scrollTop > 0")
             assert page.locator("[role='option'].active").evaluate("element => { const item = element.getBoundingClientRect(); const list = element.parentElement.getBoundingClientRect(); return item.top >= list.top && item.bottom <= list.bottom; }")
+        finally:
+            browser.close()
+            client.close()
+
+
+@pytest.mark.browser
+def test_workbench_windows_and_other_distribution(live_server, tmp_path):
+    client, csrf = _api_client(live_server)
+    headers = {"X-CSRF-Token": csrf}
+    for database in ["Windows", "通用", "其他"]:
+        client.post("/api/articles/", json={"title": database + "资料", "wb_db": database}, headers=headers).raise_for_status()
+    with sync_playwright() as playwright:
+        browser = _edge(playwright)
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            _login(page, live_server)
+            for theme, width in [("light", 1440), ("dark", 1440), ("light", 390), ("dark", 390)]:
+                page.set_viewport_size({"width": width, "height": 1000})
+                page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+                windows = page.locator(".database-distribution-item").filter(has=page.get_by_text("Windows", exact=True))
+                other = page.locator(".database-distribution-item").filter(has=page.get_by_text("其他", exact=True))
+                expect(windows).to_be_visible()
+                assert windows.locator(".progress-track > span").evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(124, 58, 237)"
+                expect(windows.locator(".dashboard-number .sr-only")).to_have_text("1")
+                expect(other.locator(".dashboard-number .sr-only")).to_have_text("2")
+                expect(windows.locator("img")).to_have_js_property("complete", True)
+                assert windows.locator("img").evaluate("img => img.naturalWidth > 0")
+                expect(page.locator(".database-distribution-grid").get_by_text("通用", exact=True)).to_have_count(0)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.screenshot(path=str(tmp_path / f"workbench-{theme}-{width}.png"), animations="disabled")
         finally:
             browser.close()
             client.close()
