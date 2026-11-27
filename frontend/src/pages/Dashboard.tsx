@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight, BookOpenText, Building2, CalendarDays, CheckCircle2, Clock3, Database, KeyRound,
@@ -18,7 +18,7 @@ type Stats = Record<"script_count" | "article_count" | "task_total" | "task_pend
 type Task = { id: number; revision: number; title: string; priority: string; status: string; due_date?: string; is_overdue: number };
 type TaskCompletion = { task: Task; position: number; phase: TaskStatusPhase };
 type DatabaseDistribution = { name: DatabaseName; count: number }[];
-type DatabaseName = "Oracle" | "MySQL" | "PostgreSQL" | "SQL Server" | "Linux" | "Redis" | "MongoDB" | "其他";
+type DatabaseName = "Oracle" | "MySQL" | "PostgreSQL" | "SQL Server" | "Linux" | "Redis" | "MongoDB" | "Windows" | "其他";
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" });
 const weekdayFormat = new Intl.DateTimeFormat("zh-CN", { weekday: "long" });
@@ -26,6 +26,7 @@ const recentTasksKey = ["dashboard", "tasks"] as const;
 
 export function Dashboard() {
   const client = useQueryClient();
+  const distributionGrid = useRef<HTMLDivElement>(null);
   const completions = useRef(new Map<number, TaskCompletion>());
   const [processing, setProcessing] = useState(completions.current);
   const viewAllTasks = useRef<HTMLAnchorElement>(null);
@@ -121,7 +122,7 @@ export function Dashboard() {
         <div className="panel-title"><div><p className="eyebrow">DATABASE MIX</p><h2><Database size={18} />数据库类型分布</h2></div><small className="muted">脚本 + 知识</small></div>
         {distribution.error && <DashboardLoadError label="数据库分布" stale={Boolean(distribution.data)} retry={() => void distribution.refetch()} />}
         {distribution.isPending || (!metricsReady && !distribution.error) ? <SkeletonState label="正在加载数据库分布" className="database-distribution-grid">{Object.keys(databaseMeta).map((name) => <article className="database-distribution-item" key={name}><DatabaseLabel name={name} /><div className="database-bar-row"><SkeletonBlock className="skeleton-chart-bar" /><SkeletonBlock className="skeleton-chart-number" /></div></article>)}</SkeletonState>
-          : <div className="database-distribution-grid" role="region" aria-label="数据库类型分布" tabIndex={0}>{distribution.data?.map((item) => {
+          : <><div ref={distributionGrid} className="database-distribution-grid" role="region" aria-label="数据库类型分布" tabIndex={0}>{distribution.data?.map((item) => {
           const meta = databaseMeta[item.name];
           const width = Math.max(item.count ? 8 : 0, item.count / largestDatabaseCount * 100);
           return <article className="database-distribution-item" key={item.name}>
@@ -131,11 +132,41 @@ export function Dashboard() {
               <DashboardNumber value={item.count} progress={entrance} />
             </div>
           </article>;
-        })}</div>}
+        })}</div>{distribution.data && <DatabaseDistributionFooter container={distributionGrid} total={distribution.data.length} />}</>}
       </section>
     </div>
 
   </Page>;
+}
+
+function DatabaseDistributionFooter({ container, total }: { container: RefObject<HTMLDivElement | null>; total: number }) {
+  const [range, setRange] = useState({ first: 0, last: 0, atEnd: false });
+  useLayoutEffect(() => {
+    const grid = container.current;
+    if (!grid) return;
+    let frame = 0;
+    const measure = () => {
+      const top = grid.getBoundingClientRect().top + grid.clientTop;
+      const bottom = top + grid.clientHeight;
+      const visible = Array.from(grid.children).flatMap((child, index) => {
+        const rect = child.getBoundingClientRect();
+        return rect.bottom > top + 1 && rect.top < bottom - 1 ? [index + 1] : [];
+      });
+      const next = { first: visible[0] ?? 0, last: visible.at(-1) ?? 0,
+        atEnd: grid.scrollHeight - grid.clientHeight - grid.scrollTop <= 1 };
+      setRange((current) => current.first === next.first && current.last === next.last && current.atEnd === next.atEnd ? current : next);
+    };
+    const update = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); };
+    const sizes = new ResizeObserver(update);
+    sizes.observe(grid);
+    grid.addEventListener("scroll", update, { passive: true });
+    measure();
+    return () => { sizes.disconnect(); grid.removeEventListener("scroll", update); cancelAnimationFrame(frame); };
+  }, [container, total]);
+  return <div className="database-distribution-footer" aria-label="数据库分布浏览状态">
+    <span>显示 {range.first}–{range.last} / {total} 类</span>
+    <span>{range.atEnd ? "已显示全部类型" : "向下滚动查看其余类型 ↓"}</span>
+  </div>;
 }
 
 function DashboardLoadError({ label, stale, retry }: { label: string; stale: boolean; retry: () => void }) {

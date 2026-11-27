@@ -23,6 +23,9 @@ def test_distribution_scrolls_after_four_rows(live_server, tmp_path):
                 page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
                 grid.evaluate("el => el.scrollTop = 0")
                 grid.scroll_into_view_if_needed()
+                footer = page.locator(".database-distribution-footer")
+                expect(footer).to_contain_text("显示 1–4 / 9 类" if width == 390 else "显示 1–8 / 9 类")
+                expect(footer).to_contain_text("向下滚动查看其余类型")
                 geometry = grid.evaluate("""el => {
                     const rect = el.getBoundingClientRect();
                     const items = [...el.children].map(item => item.getBoundingClientRect());
@@ -44,10 +47,17 @@ def test_distribution_scrolls_after_four_rows(live_server, tmp_path):
                 assert page.evaluate("scrollY") == before
                 grid.evaluate("el => el.scrollTop = el.scrollHeight")
                 assert grid.evaluate("el => el.lastElementChild.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1")
+                expect(footer).to_contain_text("显示 6–9 / 9 类" if width == 390 else "显示 3–9 / 9 类")
+                expect(footer).to_contain_text("已显示全部类型")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.locator(".database-panel").screenshot(path=str(tmp_path / f"distribution-scrolled-{width}-{theme}.png"))
                 grid.evaluate("el => el.scrollTop = 0")
                 page.locator(".database-panel").screenshot(path=str(tmp_path / f"distribution-four-rows-{width}-{theme}.png"))
+            for count in [3, 0]:
+                page.route("**/api/dashboard/database-distribution", lambda route: route.fulfill(json=[{"name": name, "count": 1} for name in names[:count]]))
+                page.reload(wait_until="networkidle")
+                expect(page.locator(".database-distribution-footer")).to_contain_text(f"显示 {1 if count else 0}–{count} / {count} 类")
+                expect(page.locator(".database-distribution-footer")).to_contain_text("已显示全部类型")
         finally:
             browser.close()
             client.close()
