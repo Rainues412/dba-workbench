@@ -13,7 +13,7 @@ export const databaseMeta: Record<string, { color: string; tint: string; icon?: 
   PostgreSQL: { color: "#2563eb", tint: "#eff6ff", icon: postgresqlIcon },
   "SQL Server": { color: "#404040", tint: "#f5f5f5", icon: sqlServerIcon },
   Linux: { color: "#f59e0b", tint: "#fffbeb", icon: linuxIcon },
-  Redis: { color: "#dc2626", tint: "#fef2f2" },
+  Redis: { color: "#db2777", tint: "#fdf2f8" },
   MongoDB: { color: "#00684a", tint: "#e8f7f0", icon: mongodbIcon },
   Windows: { color: "#7c3aed", tint: "#f5f3ff", icon: windowsIcon },
   其他: { color: "#64748b", tint: "#f1f5f9", icon: otherIcon },

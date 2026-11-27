@@ -18,3 +18,8 @@ describe("database label palette", () => {
     }
   });
 });
+
+it("keeps Redis distinct from Oracle", () => {
+  expect(databaseMeta.Redis.color).not.toBe(databaseMeta.Oracle.color);
+  expect(databaseMeta.Redis.tint).not.toBe(databaseMeta.Oracle.tint);
+});
