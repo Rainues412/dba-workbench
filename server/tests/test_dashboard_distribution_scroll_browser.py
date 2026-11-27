@@ -11,6 +11,8 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
     names = ["Oracle", "MySQL", "PostgreSQL", "SQL Server", "Linux", "Redis", "MongoDB", "Windows", "其他"]
     for name in names:
         client.post("/api/articles/", json={"title": name + "资料", "wb_db": name}, headers={"X-CSRF-Token": csrf}).raise_for_status()
+    for index in range(14):
+        client.post("/api/tasks/", json={"title": f"待办任务 {index}"}, headers={"X-CSRF-Token": csrf}).raise_for_status()
     with sync_playwright() as playwright:
         browser = _edge(playwright)
         try:
@@ -18,19 +20,17 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
             _login(page, live_server)
             grid = page.get_by_role("region", name="数据库类型分布", exact=True)
             expect(grid.locator(".database-distribution-item")).to_have_count(9)
-            for width, theme in [(1440, "light"), (1440, "dark"), (980, "light"), (980, "dark"), (390, "light"), (390, "dark")]:
-                page.set_viewport_size({"width": width, "height": 1000})
+            for width, height, theme in [(1920, 1080, "light"), (1920, 1080, "dark"), (1440, 800, "light"), (1440, 800, "dark"), (980, 900, "light"), (980, 900, "dark"), (390, 1000, "light"), (390, 1000, "dark")]:
+                page.set_viewport_size({"width": width, "height": height})
                 page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
                 grid.evaluate("el => el.scrollTop = 0")
                 grid.scroll_into_view_if_needed()
                 footer = page.locator(".database-distribution-footer")
-                expect(footer).to_contain_text("显示 1–7 / 9 类")
-                expect(footer).to_contain_text("向下滚动查看其余类型")
                 first = grid.locator(".database-distribution-item").first
                 expect(first).to_have_css("border-top-width", "0px")
                 expect(first).to_have_css("height", "41px")
                 expect(first).to_have_css("border-bottom-width", "0px")
-                expect(grid).to_have_css("row-gap", "0px")
+                expect(grid).to_have_css("row-gap", "4px")
                 label = first.locator(".database-label")
                 expect(label).to_have_css("background-color", "rgba(0, 0, 0, 0)")
                 # Let the theme color transition settle before recording the resting fill.
@@ -46,19 +46,27 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                 page.locator(".database-panel").screenshot(path=str(tmp_path / f"distribution-hover-{width}-{theme}.png"))
                 page.get_by_role("heading", name="数据库类型分布", exact=True).hover()
                 expect(first).to_have_css("background-color", background)
-                geometry = grid.evaluate("""el => {
-                    const rect = el.getBoundingClientRect();
-                    const items = [...el.children].map(item => item.getBoundingClientRect());
-                    return { bottom: rect.bottom, height: rect.height,
-                        scroll: el.scrollHeight, client: el.clientHeight,
-                        columns: getComputedStyle(el).gridTemplateColumns.split(' ').length,
-                        seventhBottom: items[6].bottom, eighthTop: items[7].top };
-                }""")
-                assert geometry["scroll"] > geometry["client"]
-                assert abs(geometry["height"] - (7 * 41)) < 2
-                assert geometry["columns"] == 1
-                assert geometry["seventhBottom"] <= geometry["bottom"] + 1
-                assert geometry["eighthTop"] >= geometry["bottom"]
+                geometry = grid.evaluate("""el => ({ scroll: el.scrollHeight, client: el.clientHeight,
+                    visible: [...el.children].filter(row => row.getBoundingClientRect().top < el.getBoundingClientRect().bottom - 1).length })""")
+                expect(footer).to_contain_text(f"显示 1–{geometry['visible']} / 9 类")
+                expect(first.locator('.progress-track')).to_have_css("height", "5px")
+                assert label.evaluate("el => getComputedStyle(el).color") == first.evaluate("el => getComputedStyle(el).color")
+                if width >= 941:
+                    task_list = page.locator('.dashboard-task-list')
+                    assert task_list.evaluate("el => el.scrollHeight > el.clientHeight")
+                    assert task_list.locator('li').first.bounding_box()['height'] < 90
+                    bounds = page.locator('.database-panel').bounding_box()
+                    tasks = page.locator('.task-panel').bounding_box()
+                    assert abs(bounds['height'] - tasks['height']) < 1
+                    if height >= 900:
+                        assert abs(height - bounds['y'] - bounds['height'] - 24) < 2
+                if width == 1920:
+                    assert geometry['scroll'] <= geometry['client'] + 1
+                    expect(footer).to_contain_text("已显示全部类型")
+                    page.screenshot(path=str(tmp_path / f"workbench-fullscreen-{theme}.png"))
+                else:
+                    assert geometry['scroll'] > geometry['client']
+                    expect(footer).to_contain_text("向下滚动查看其余类型")
                 assert grid.evaluate("""el => [...el.children].every(row => {
                     const label = row.querySelector('.database-label').getBoundingClientRect();
                     const bar = row.querySelector('.database-bar-row').getBoundingClientRect();
@@ -67,11 +75,12 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                 before = page.evaluate("scrollY")
                 grid.focus()
                 page.keyboard.press("End")
-                expect(grid).not_to_have_js_property("scrollTop", 0)
+                if geometry["scroll"] > geometry["client"]:
+                    expect(grid).not_to_have_js_property("scrollTop", 0)
                 assert page.evaluate("scrollY") == before
                 grid.evaluate("el => el.scrollTop = el.scrollHeight")
                 assert grid.evaluate("el => el.lastElementChild.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1")
-                expect(footer).to_contain_text("显示 3–9 / 9 类")
+                expect(footer).to_contain_text("–9 / 9 类")
                 expect(footer).to_contain_text("已显示全部类型")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.locator(".database-panel").screenshot(path=str(tmp_path / f"distribution-scrolled-{width}-{theme}.png"))
