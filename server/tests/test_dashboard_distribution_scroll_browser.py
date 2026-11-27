@@ -1,4 +1,4 @@
-"""Keep the existing database cards within a four-row scroll viewport."""
+"""Keep database labels unchanged in compact single-line scroll rows."""
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
@@ -6,7 +6,7 @@ from test_browser_smoke import _api_client, _edge, _login
 
 
 @pytest.mark.browser
-def test_distribution_scrolls_after_four_rows(live_server, tmp_path):
+def test_distribution_single_line_rows_scroll(live_server, tmp_path):
     client, csrf = _api_client(live_server)
     names = ["Oracle", "MySQL", "PostgreSQL", "SQL Server", "Linux", "Redis", "MongoDB", "Windows", "其他"]
     for name in names:
@@ -24,7 +24,7 @@ def test_distribution_scrolls_after_four_rows(live_server, tmp_path):
                 grid.evaluate("el => el.scrollTop = 0")
                 grid.scroll_into_view_if_needed()
                 footer = page.locator(".database-distribution-footer")
-                expect(footer).to_contain_text("显示 1–4 / 9 类" if width == 390 else "显示 1–8 / 9 类")
+                expect(footer).to_contain_text("显示 1–6 / 9 类")
                 expect(footer).to_contain_text("向下滚动查看其余类型")
                 geometry = grid.evaluate("""el => {
                     const rect = el.getBoundingClientRect();
@@ -32,14 +32,18 @@ def test_distribution_scrolls_after_four_rows(live_server, tmp_path):
                     return { bottom: rect.bottom, height: rect.height,
                         scroll: el.scrollHeight, client: el.clientHeight,
                         columns: getComputedStyle(el).gridTemplateColumns.split(' ').length,
-                        eighthBottom: items[7].bottom, ninthTop: items[8].top };
+                        sixthBottom: items[5].bottom, seventhTop: items[6].top };
                 }""")
                 assert geometry["scroll"] > geometry["client"]
-                assert abs(geometry["height"] - (4 * 84 + 3 * 10.4)) < 2
-                assert geometry["columns"] == (1 if width == 390 else 2)
-                if width != 390:
-                    assert geometry["eighthBottom"] <= geometry["bottom"] + 1
-                    assert geometry["ninthTop"] >= geometry["bottom"]
+                assert abs(geometry["height"] - (6 * 52 + 5 * 10.4)) < 2
+                assert geometry["columns"] == 1
+                assert geometry["sixthBottom"] <= geometry["bottom"] + 1
+                assert geometry["seventhTop"] >= geometry["bottom"]
+                assert grid.evaluate("""el => [...el.children].every(row => {
+                    const label = row.querySelector('.database-label').getBoundingClientRect();
+                    const bar = row.querySelector('.database-bar-row').getBoundingClientRect();
+                    return bar.left >= label.right && Math.abs((label.top + label.bottom) / 2 - (bar.top + bar.bottom) / 2) < 1;
+                })""")
                 before = page.evaluate("scrollY")
                 grid.focus()
                 page.keyboard.press("End")
@@ -47,12 +51,12 @@ def test_distribution_scrolls_after_four_rows(live_server, tmp_path):
                 assert page.evaluate("scrollY") == before
                 grid.evaluate("el => el.scrollTop = el.scrollHeight")
                 assert grid.evaluate("el => el.lastElementChild.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1")
-                expect(footer).to_contain_text("显示 6–9 / 9 类" if width == 390 else "显示 3–9 / 9 类")
+                expect(footer).to_contain_text("显示 4–9 / 9 类")
                 expect(footer).to_contain_text("已显示全部类型")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.locator(".database-panel").screenshot(path=str(tmp_path / f"distribution-scrolled-{width}-{theme}.png"))
                 grid.evaluate("el => el.scrollTop = 0")
-                page.locator(".database-panel").screenshot(path=str(tmp_path / f"distribution-four-rows-{width}-{theme}.png"))
+                page.locator(".database-panel").screenshot(path=str(tmp_path / f"distribution-single-line-{width}-{theme}.png"))
             for count in [3, 0]:
                 page.route("**/api/dashboard/database-distribution", lambda route: route.fulfill(json=[{"name": name, "count": 1} for name in names[:count]]))
                 page.reload(wait_until="networkidle")
