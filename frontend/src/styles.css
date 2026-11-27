@@ -422,8 +422,8 @@ td.row-actions { justify-content: flex-end; white-space: nowrap; }
 .delete-confirmation .modal-header { border:0; padding:0; margin-bottom:.5rem; align-items:center; }
 .delete-confirmation .modal-header h2 { font-size:1rem; line-height:1.5; }
 .delete-confirmation .modal-close { width:28px; height:28px; }
-.delete-confirmation-record { padding:0; }
-.delete-confirmation-record strong { display:block; font-size:.875rem; line-height:1.6; overflow-wrap:anywhere; }
+.delete-confirmation-record { display:flex; align-items:center; gap:.65rem; padding:0; }
+.delete-confirmation-record strong { display:block; flex:1; min-width:0; font-size:.875rem; line-height:1.6; overflow-wrap:anywhere; }
 .delete-confirmation .modal-actions { margin-top:.75rem; gap:.5rem; }
 .delete-confirmation .modal-actions .button { min-width:64px; min-height:32px; padding:.35rem .65rem; }
 .delete-confirmation .button[aria-disabled="true"] { opacity:.55; cursor:default; }

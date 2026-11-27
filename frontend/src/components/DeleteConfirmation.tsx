@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { LoaderCircle, Trash2, X } from "lucide-react";
+import { Clock3, LoaderCircle, Trash2, X } from "lucide-react";
 import { AppDialog } from "./AppDialog";
 import { DialogFocusBoundary } from "./DialogFocusBoundary";
 
@@ -31,7 +31,7 @@ export function DeleteConfirmation({ name, module, onClose, onConfirm }: {
         <h2 id={`${id}-title`}>确认删除？</h2>
         <button type="button" className="icon-button modal-close" aria-label="关闭删除确认" onClick={close} disabled={busy}><X size={18} /></button>
       </div>
-      <div className="delete-confirmation-record"><span className="sr-only">{module}</span><strong id={`${id}-name`} title={name}>{name}</strong></div>
+      <div className="delete-confirmation-record"><span className="sr-only">{module}</span>{module === "任务" && <span className="task-status-icon" aria-hidden="true"><Clock3 size={17} /></span>}<strong id={`${id}-name`} title={name}>{name}</strong></div>
       {error && <p className="alert error" role="alert">{error}</p>}
       <div className="modal-actions">
         <button ref={cancel} type="button" className="button" aria-disabled={busy || undefined} onClick={close}>取消</button>

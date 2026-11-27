@@ -18,6 +18,7 @@ def test_short_delete_confirmation_matches_native_dimensions(live_server, tmp_pa
             page.get_by_role("button", name="删除", exact=True).click()
             dialog = page.get_by_role("alertdialog")
             expect(dialog).to_have_css("transform", "none")
+            expect(dialog.locator(".task-status-icon .lucide-clock-3")).to_be_visible()
             bounds = dialog.bounding_box()
             assert abs(bounds["width"] - 450) < 1 and abs(bounds["height"] - 152) < 1
             assert abs(bounds["y"] - 16) < 1
