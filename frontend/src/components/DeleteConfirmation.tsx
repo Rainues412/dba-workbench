@@ -28,10 +28,10 @@ export function DeleteConfirmation({ name, module, onClose, onConfirm }: {
   return <AppDialog className="modal delete-confirmation" role="alertdialog" labelledBy={`${id}-title`} describedBy={`${id}-name`} initialFocus={cancel} onClose={close}>
     <DialogFocusBoundary>
       <div className="modal-header">
-        <div className="delete-confirmation-heading"><span className="delete-confirmation-icon"><Trash2 size={22} aria-hidden="true" /></span><h2 id={`${id}-title`}>确认删除这条记录？</h2></div>
+        <h2 id={`${id}-title`}>确认删除？</h2>
         <button type="button" className="icon-button modal-close" aria-label="关闭删除确认" onClick={close} disabled={busy}><X size={18} /></button>
       </div>
-      <div className="delete-confirmation-record"><span>{module}</span><strong id={`${id}-name`} title={name}>{name}</strong></div>
+      <div className="delete-confirmation-record"><span className="sr-only">{module}</span><strong id={`${id}-name`} title={name}>{name}</strong></div>
       {error && <p className="alert error" role="alert">{error}</p>}
       <div className="modal-actions">
         <button ref={cancel} type="button" className="button" aria-disabled={busy || undefined} onClick={close}>取消</button>

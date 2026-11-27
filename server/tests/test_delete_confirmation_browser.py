@@ -6,6 +6,28 @@ from test_browser_smoke import _api_client, _edge, _login
 
 
 @pytest.mark.browser
+def test_short_delete_confirmation_matches_native_dimensions(live_server, tmp_path):
+    client, csrf = _api_client(live_server)
+    client.post("/api/tasks/", headers={"X-CSRF-Token": csrf}, json={"title": "金程运维事件"}).raise_for_status()
+    with sync_playwright() as playwright:
+        browser = _edge(playwright)
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            _login(page, live_server)
+            page.get_by_role("navigation", name="主导航").get_by_role("link", name="任务管理", exact=True).click()
+            page.get_by_role("button", name="删除", exact=True).click()
+            dialog = page.get_by_role("alertdialog")
+            expect(dialog).to_have_css("transform", "none")
+            bounds = dialog.bounding_box()
+            assert abs(bounds["width"] - 450) < 1 and abs(bounds["height"] - 152) < 1
+            assert abs(bounds["y"] - 16) < 1
+            dialog.screenshot(path=str(tmp_path / "delete-confirmation-short.png"))
+        finally:
+            browser.close()
+            client.close()
+
+
+@pytest.mark.browser
 def test_delete_confirmation_layout_focus_pending_and_retry(live_server, tmp_path):
     client, csrf = _api_client(live_server)
     title = "交大rds磁盘扩容-" + "很长的任务名称用于检查弹窗换行" * 8
@@ -34,7 +56,8 @@ def test_delete_confirmation_layout_focus_pending_and_retry(live_server, tmp_pat
                 assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")
                 bounds = dialog.bounding_box()
                 assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width
-                assert bounds["width"] <= 360 and abs(bounds["y"] - 16) < 1
+                assert bounds["width"] <= 450 and abs(bounds["y"] - 16) < 1
+                expect(dialog.get_by_role("heading", name="确认删除？", exact=True)).to_be_visible()
                 assert page.locator(".app-dialog-shade").evaluate("node => getComputedStyle(node).backdropFilter") == "none"
                 expect(dialog.get_by_text("删除后无法撤销，请确认不再需要这条记录。", exact=True)).to_have_count(0)
                 page.screenshot(path=str(tmp_path / f"delete-confirmation-{width}-{theme}.png"))
