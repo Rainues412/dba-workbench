@@ -255,7 +255,7 @@ def test_import_disclosures_and_security_risks_on_small_screens(live_server, tmp
             page.get_by_role("button", name="目录批量导入", exact=True).click()
             importer = page.get_by_role("dialog", name="批量导入文档", exact=True)
             importer.get_by_role("textbox", name="扫描目录", exact=True).fill("D:/demo/MySQL")
-            importer.get_by_role("button", name="扫描预览", exact=True).click()
+            importer.get_by_role("button", name="扫描", exact=True).click()
             expect(importer.get_by_text("已选 2 / 2 个文件", exact=True)).to_be_visible()
             importer.get_by_role("checkbox", name="导入：备份恢复.pdf", exact=True).uncheck()
             expect(importer.get_by_text("已选 1 / 2 个文件", exact=True)).to_be_visible()

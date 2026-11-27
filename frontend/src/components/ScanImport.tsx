@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { FolderInput, FolderOpen, Import, ScanSearch, X } from "lucide-react";
 import { api, ApiError, jsonBody } from "../api/client";
+import { playTaskStatusFeedback, SubmitMorph, useTaskStatusReducedMotion, type TaskStatusPhase } from "./TaskStatusButton";
 
 type Module = "scripts" | "articles" | "resources";
 type Proposal = {
@@ -29,10 +30,18 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [importPhase, setImportPhase] = useState<TaskStatusPhase>();
+  const reducedMotion = useTaskStatusReducedMotion();
   const items = preview?.items ?? [];
   const label = labels[module];
   const kind = kinds[module];
   const closeDisabled = busy === "import" || busy === "picker";
+
+  const rules = <>
+    <p>{module === "articles" ? "支持 Markdown、PDF、Word、Excel、PowerPoint、TXT 和 HTML 文档。" : module === "scripts" ? "支持 SQL、Shell、Python、PowerShell、BAT 和 CMD 脚本。" : "支持 EXE、MSI、BIN、ZIP、7Z、RAR、ISO、TAR、GZ、RPM、DEB、DMG 和 APK 文件。"}</p>
+    <p>{module === "articles" ? "根据目录识别数据库与分类。" : "根据文件与目录生成导入记录。"}重复记录会跳过，已有内容保持不变。</p>
+    <p>只在点击“导入所选”后写入，源文件保持不变。</p>
+  </>;
 
   let scanSummary = "";
   let scanDetails = "";
@@ -82,6 +91,7 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
     setSelected(new Set());
     setError("");
     setNotice("");
+    setImportPhase(undefined);
   }
 
   function selectFile(path: string, checked: boolean) {
@@ -128,9 +138,10 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
         setPreview({ items: candidates, alreadyIndexed: result.already_indexed?.[kind], elsewhere });
         setSelected(new Set(candidates.map((item) => item.path)));
       } else {
-        const result = await api<{ imported: Record<string, number> }>("/api/scan/commit", {
+        setImportPhase("pending");
+        const result = await playTaskStatusFeedback(api<{ imported: Record<string, number> }>("/api/scan/commit", {
           method: "POST", body: jsonBody({ items: items.filter((item) => selected.has(item.path)) }), signal,
-        });
+        }), reducedMotion, () => { if (!signal.aborted) setImportPhase("success"); });
         if (signal.aborted) return;
         const added = result.imported[kind] ?? 0;
         const skipped = result.imported.skipped ?? 0;
@@ -157,6 +168,7 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
       if (request.current === controller) {
         request.current = null;
         setBusy(null);
+        setImportPhase(undefined);
       }
     }
   }
@@ -191,14 +203,14 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
               <button type="button" className="button" disabled={!!busy} onClick={() => void run("picker")}>
                 <FolderOpen size={16} aria-hidden="true" />{busy === "picker" ? "选择中…" : "选择目录"}
               </button>
-              <button type="button" ref={scanButton} className={preview ? "button" : "button primary"}
+              {preview && !notice && <button type="button" ref={scanButton} className="button"
                 disabled={!!busy || !path.trim()} onClick={() => void run("scan")}>
-                {busy === "scan" ? "扫描中…" : preview ? "重新扫描" : "扫描预览"}
-              </button>
+                重新扫描
+              </button>}
             </div>
           </div>
           {error && <div className="alert error" role="alert">{error}</div>}
-          {(preview || notice) && <div className="scan-summary" role="status">
+          {(preview || notice) && <div className="scan-summary" role="status" aria-label="扫描结果">
             <ScanSearch size={16} aria-hidden="true" />
             <div>
               {notice && <p className="scan-import-notice">{notice}</p>}
@@ -231,16 +243,24 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
               })}
             </div>
           </div>}
-          <details className="context-details scan-import-rules"><summary>支持格式与识别规则</summary>
-            <p>{module === "articles" ? "支持 Markdown、PDF、Word、Excel、PowerPoint、TXT 和 HTML 文档。" : module === "scripts" ? "支持 SQL、Shell、Python、PowerShell、BAT 和 CMD 脚本。" : "支持 EXE、MSI、BIN、ZIP、7Z、RAR、ISO、TAR、GZ、RPM、DEB、DMG 和 APK 文件。"}</p>
-            <p>{module === "articles" ? "根据目录识别数据库与分类。" : "根据文件与目录生成导入记录。"}重复记录会跳过，已有内容保持不变。</p>
-            <p>只在点击“导入所选”后写入，源文件保持不变。</p>
-          </details>
+          {preview ? <details className="context-details scan-import-rules"><summary>支持格式与识别规则</summary>
+            {rules}
+          </details> : <section className="scan-import-rules">
+            <strong>支持格式与识别规则</strong>
+            {rules}
+          </section>}
         </div>
-        {items.length > 0 && <footer className="modal-actions scan-import-footer">
-          <button type="button" className="button primary" disabled={!!busy || !selected.size} onClick={() => void run("import")}>
-            {busy === "import" ? "导入中…" : `导入所选（${selected.size}）`}
-          </button>
+        {(!preview || items.length > 0 || notice) && <footer className="modal-actions scan-import-footer">
+          {(!preview || notice) && <button type="button" ref={scanButton} className={notice ? "button" : "button primary"}
+            disabled={!!busy || !path.trim()} onClick={() => void run("scan")}>
+            {busy === "scan" ? "扫描中…" : notice ? "重新扫描" : "扫描"}
+          </button>}
+          {items.length > 0 && <SubmitMorph primary phase={importPhase} accessibleLabel={`导入所选（${selected.size}）`}
+            feedback={importPhase === "pending" ? "导入中…" : importPhase === "success" ? "导入成功" : ""}
+            disabled={!!busy || !selected.size} onClick={() => void run("import")}>
+            导入所选（{selected.size}）
+          </SubmitMorph>}
+          {notice && <button type="button" className="button primary" disabled={!!busy} onClick={close}>确定</button>}
         </footer>}
       </section>
     </div>}

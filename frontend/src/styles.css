@@ -988,7 +988,8 @@ body:has(.desktop-shell) .profile-dialog { inset-block: 64px; max-height: calc(1
 .scan-import-close:disabled { opacity: .5; cursor: not-allowed; }
 .scan-import-body { display: grid; gap: 1rem; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 1rem 1.35rem 1.25rem; }
 .scan-directory { display: grid; gap: .35rem; }
-.scan-directory-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .5rem; }
+.scan-directory-controls { display: flex; gap: .5rem; }
+.scan-directory-controls input { flex: 1; }
 .scan-directory-controls input { min-width: 0; min-height: 40px; padding-block: .5rem; }
 .scan-directory-controls .button { white-space: nowrap; }
 .scan-directory-controls .button:last-child { min-width: 6.25rem; }
@@ -1014,14 +1015,17 @@ body:has(.desktop-shell) .profile-dialog { inset-block: 64px; max-height: calc(1
 .scan-file-copy strong { color: var(--text-strong); }
 .scan-file-copy small, .scan-file-meta { font-size: .72rem; font-weight: 400; }
 .scan-file-meta { flex: 0 0 auto; max-width: 34%; overflow-wrap: anywhere; text-align: right; }
-.scan-import-footer { flex: 0 0 auto; padding: .75rem 1.35rem; border-top: 1px solid var(--border); background: var(--surface-soft); }
+.scan-import-footer { flex: 0 0 auto; justify-content: center; flex-wrap: wrap; padding: .75rem 1.35rem; border-top: 1px solid var(--border); background: var(--surface-soft); }
+.scan-import-footer .task-morph-slot { --task-morph-size: 40px; width: 140px; margin: 0; }
+.scan-import-rules:not(details) > strong { font-size: .85rem; }
+.scan-import-rules:not(details) > p { color: var(--muted); font-size: .8rem; line-height: 1.6; }
 :root[data-theme="dark"] .scan-import-dialog .button.primary { color: var(--bg); background: var(--primary); }
 :root[data-theme="dark"] .scan-import-dialog .button.primary:hover:not(:disabled) { color: var(--bg); background: var(--primary-strong); }
 
 @media (max-width: 520px) {
   .scan-import-dialog > .modal-header, .scan-import-body, .scan-import-footer { padding-inline: .8rem; }
-  .scan-directory-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .scan-directory-controls input { grid-column: 1 / -1; }
+  .scan-directory-controls { flex-wrap: wrap; }
+  .scan-directory-controls input { flex-basis: 100%; }
   .scan-preview-header > span { display: none; }
   .scan-preview-item { display: grid; grid-template-columns: 16px minmax(0, 1fr); row-gap: .15rem; }
   .scan-file-meta { grid-column: 2; max-width: none; text-align: start; }
