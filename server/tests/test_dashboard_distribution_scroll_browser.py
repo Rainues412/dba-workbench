@@ -33,6 +33,7 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                 expect(grid).to_have_css("row-gap", "4px")
                 label = first.locator(".database-label")
                 expect(label).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                page.get_by_role("heading", name="数据库类型分布", exact=True).hover()
                 # Let the theme color transition settle before recording the resting fill.
                 page.wait_for_timeout(200)
                 background = first.evaluate("el => getComputedStyle(el).backgroundColor")
@@ -58,15 +59,11 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                     bounds = page.locator('.database-panel').bounding_box()
                     tasks = page.locator('.task-panel').bounding_box()
                     assert abs(bounds['height'] - tasks['height']) < 1
-                    if height >= 900:
-                        assert abs(height - bounds['y'] - bounds['height'] - 24) < 2
+                    assert tasks['height'] < 550
+                assert geometry['scroll'] > geometry['client']
+                expect(footer).to_contain_text("向下滚动查看其余类型")
                 if width == 1920:
-                    assert geometry['scroll'] <= geometry['client'] + 1
-                    expect(footer).to_contain_text("已显示全部类型")
                     page.screenshot(path=str(tmp_path / f"workbench-fullscreen-{theme}.png"))
-                else:
-                    assert geometry['scroll'] > geometry['client']
-                    expect(footer).to_contain_text("向下滚动查看其余类型")
                 assert grid.evaluate("""el => [...el.children].every(row => {
                     const label = row.querySelector('.database-label').getBoundingClientRect();
                     const bar = row.querySelector('.database-bar-row').getBoundingClientRect();

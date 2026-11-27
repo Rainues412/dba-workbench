@@ -1046,18 +1046,6 @@ body:has(.desktop-shell) .profile-dialog { inset-block: 64px; max-height: calc(1
   .scan-import-close { width: 44px; height: 44px; }
 }
 
-/* Let desktop panels use the remaining window height; rows keep their natural size. */
-@media (min-width: 941px) {
-  .dashboard-page { display: flex; flex-direction: column; height: max(740px, calc(100dvh - var(--app-titlebar-height))); padding-bottom: 24px; }
-  .dashboard-page > :not(.dashboard-grid) { flex-shrink: 0; }
-  .dashboard-grid { flex: 1; min-height: 0; }
-  .dashboard-grid > .panel { display: flex; flex-direction: column; min-height: 0; margin-bottom: 0; }
-  .dashboard-grid .panel-title, .database-distribution-footer, .database-panel > .alert { flex-shrink: 0; }
-  .database-panel > .database-distribution-grid { flex: 1; min-height: 0; max-height: none; }
-  .dashboard-task-list { flex: 1; min-height: 0; max-height: none; }
-  .task-panel > .state-card { flex: 1; min-height: 0; }
-}
-
 /* Responsive */
 @media (max-width: 1180px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
