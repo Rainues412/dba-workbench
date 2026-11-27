@@ -506,7 +506,7 @@ export function Vault() {
         </section>
       </>}
     {editing && <SecretEditor authorized={reauthenticated} isCurrent={isCurrent} desktopVault={desktopVault} categories={categoryGroups.map(([category]) => category).filter(Boolean)} current={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSave={saveSecret} />}
-    {recoveringPassword && !dek && (desktopVault ? <DesktopVaultRecovery username={session!.user!.username} onClose={() => setRecoveringPassword(false)} onChanged={passwordRecovered} /> : <ForgotMasterPasswordEditor onClose={() => setRecoveringPassword(false)} onChanged={passwordRecovered} />)}
+    {recoveringPassword && !dek && (desktopVault ? <DesktopVaultRecovery onClose={() => setRecoveringPassword(false)} onChanged={passwordRecovered} /> : <ForgotMasterPasswordEditor onClose={() => setRecoveringPassword(false)} onChanged={passwordRecovered} />)}
   </VaultPage>;
 
   async function passwordRecovered() {
@@ -545,8 +545,7 @@ function DesktopVaultGate({ initialized, busy, onSubmit, onForgot }: {
   </section>;
 }
 
-function DesktopVaultRecovery({ username, onClose, onChanged }: { username: string; onClose: () => void; onChanged: () => Promise<void> }) {
-  const command = `..\\.runtime\\.venv\\Scripts\\python.exe -m backend.admin recover-vault -- '${username.replaceAll("'", "''")}'`;
+function DesktopVaultRecovery({ onClose, onChanged }: { onClose: () => void; onChanged: () => Promise<void> }) {
   const questions = useQuery({ queryKey: ["vault", "recovery-questions"], queryFn: desktopVaultApi.recoveryQuestions, staleTime: 0 });
   const [ticket, setTicket] = useState("");
   const [error, setError] = useState("");
@@ -613,7 +612,6 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
         <h2 id="vault-offline-recovery-title">使用恢复密钥离线恢复</h2>
         <button type="button" className="icon-button modal-close" aria-label="关闭" onClick={() => offlineDialog.current?.close()}><X size={19} /></button>
       </div>
-      <p>忘记主密码时，可使用与当前保险箱匹配的恢复私钥设置新主密码，原有凭据会保留。</p>
       <ol className="stack">
         <li><strong>完全退出 DBA 工作台。</strong></li>
         <li><strong>放回恢复私钥</strong><br />将 <code>.vault_recovery_private.pem</code> 放入 <code>workspace.db</code> 所在文件夹。
@@ -622,9 +620,9 @@ function DesktopVaultRecovery({ username, onClose, onChanged }: { username: stri
             <li>安装版默认为 <code>%LOCALAPPDATA%\DBA Workbench\data</code>。</li>
           </ul>
         </li>
-        <li><strong>运行恢复命令</strong><br />在项目的 <code>server</code> 文件夹打开 PowerShell，依次执行以下命令。将第一行的路径替换为 <code>workspace.db</code> 所在文件夹的完整路径。
-          <pre className="vault-recovery-command"><code>{"$env:DBA_DATA_DIR = '数据库所在文件夹的完整路径'\n"}{command}</code></pre>
-          <small className="muted">命令需要项目源码及已安装项目依赖的 <code>.runtime\.venv</code>。</small>
+        <li><strong>运行恢复命令</strong><br />在项目的 <code>server</code> 文件夹打开 PowerShell，依次执行以下命令。请将数据库文件夹路径和用户名替换为实际值。
+          <pre className="vault-recovery-command"><code>$env:DBA_DATA_DIR = 'workspace.db 所在文件夹的完整路径'</code></pre>
+          <pre className="vault-recovery-command"><code>..\.runtime\.venv\Scripts\python.exe -m backend.admin recover-vault -- '用户名'</code></pre>
         </li>
         <li><strong>设置新主密码</strong><br />按提示输入两遍新主密码（至少 {MIN_VAULT_MASTER_PASSWORD_LENGTH} 位）。成功后重新打开工作台，使用新主密码解锁。</li>
       </ol>
