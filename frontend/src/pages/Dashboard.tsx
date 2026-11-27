@@ -146,8 +146,7 @@ function DatabaseDistributionFooter({ container, total }: { container: RefObject
     if (!grid) return;
     let frame = 0;
     const measure = () => {
-      const top = grid.getBoundingClientRect().top + grid.clientTop;
-      const bottom = top + grid.clientHeight;
+      const { top, bottom } = grid.getBoundingClientRect();
       const visible = Array.from(grid.children).flatMap((child, index) => {
         const rect = child.getBoundingClientRect();
         return rect.bottom > top + 1 && rect.top < bottom - 1 ? [index + 1] : [];
@@ -232,4 +231,36 @@ function getPriorityMeta(priority: string) {
   return { tone: "neutral", label: priority || "未设置优先级" };
 }
 
-function Page({ children }: { children: React.ReactNode }) { return <div className="page dashboard-page">{children}</div>; }
+function Page({ children }: { children: React.ReactNode }) {
+  const container = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const page = container.current;
+    const workspace = page?.parentElement;
+    if (!page || !workspace) return;
+    let frame = 0;
+    const measure = () => {
+      const availableWidth = workspace.clientWidth;
+      if (availableWidth < 1240) {
+        page.style.width = "";
+        page.style.minHeight = "";
+        page.style.zoom = "";
+        return;
+      }
+      // Match the reference window's 1240 x 876 content area before magnifying.
+      page.style.width = "1240px";
+      page.style.minHeight = "876px";
+      const top = workspace.getBoundingClientRect().top + window.scrollY;
+      const availableHeight = Math.max(0, window.innerHeight - top);
+      const scale = Math.max(1, Math.min(availableWidth / 1240, availableHeight / page.offsetHeight));
+      page.style.zoom = String(Math.floor(scale * 1000) / 1000);
+    };
+    const update = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); };
+    const sizes = new ResizeObserver(update);
+    sizes.observe(workspace);
+    sizes.observe(page);
+    window.addEventListener("resize", update);
+    measure();
+    return () => { sizes.disconnect(); window.removeEventListener("resize", update); cancelAnimationFrame(frame); };
+  }, []);
+  return <div ref={container} className="page dashboard-page">{children}</div>;
+}

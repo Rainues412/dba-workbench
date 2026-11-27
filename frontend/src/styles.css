@@ -1047,12 +1047,7 @@ body:has(.desktop-shell) .profile-dialog { inset-block: 64px; max-height: calc(1
   .scan-import-close { width: 44px; height: 44px; }
 }
 
-/* Keep desktop outer whitespace consistent without stretching either panel. */
-@media (min-width: 941px) {
-  .dashboard-page { display: flex; flex-direction: column; justify-content: space-between; min-height: calc(100dvh - var(--app-titlebar-height)); padding-bottom: 2.25rem; }
-  .dashboard-page > * { flex-shrink: 0; }
-  .dashboard-grid > .panel { margin-bottom: 0; }
-}
+.dashboard-grid > .panel { margin-bottom: 0; }
 
 /* Responsive */
 @media (max-width: 1180px) {

@@ -28,9 +28,9 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                 footer = page.locator(".database-distribution-footer")
                 first = grid.locator(".database-distribution-item").first
                 expect(first).to_have_css("border-top-width", "0px")
-                expect(first).to_have_css("height", "41px")
+                assert abs(first.evaluate("el => parseFloat(getComputedStyle(el).height)") - 41) < .01
                 expect(first).to_have_css("border-bottom-width", "0px")
-                expect(grid).to_have_css("row-gap", "4px")
+                assert abs(grid.evaluate("el => parseFloat(getComputedStyle(el).rowGap)") - 4) < .01
                 label = first.locator(".database-label")
                 expect(label).to_have_css("background-color", "rgba(0, 0, 0, 0)")
                 page.get_by_role("heading", name="数据库类型分布", exact=True).hover()
@@ -50,7 +50,7 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                 geometry = grid.evaluate("""el => ({ scroll: el.scrollHeight, client: el.clientHeight,
                     visible: [...el.children].filter(row => row.getBoundingClientRect().top < el.getBoundingClientRect().bottom - 1).length })""")
                 expect(footer).to_contain_text(f"显示 1–{geometry['visible']} / 9 类")
-                expect(first.locator('.progress-track')).to_have_css("height", "5px")
+                assert abs(first.locator('.progress-track').evaluate("el => parseFloat(getComputedStyle(el).height)") - 5) < .01
                 assert label.evaluate("el => getComputedStyle(el).color") != first.evaluate("el => getComputedStyle(el).color")
                 if theme == "light":
                     expect(label).to_have_css("color", "rgb(220, 38, 38)")
@@ -62,22 +62,26 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                     bounds = page.locator('.database-panel').bounding_box()
                     tasks = page.locator('.task-panel').bounding_box()
                     assert abs(bounds['height'] - tasks['height']) < 1
-                    assert tasks['height'] < 550
+                    zoom = page.locator('.dashboard-page').evaluate("el => Number(getComputedStyle(el).zoom) || 1")
+                    assert tasks['height'] / zoom < 550
                     spacing = page.locator('.dashboard-page').evaluate("""el => {
                         const hero = el.querySelector('.dashboard-hero').getBoundingClientRect();
                         const workspace = el.parentElement.getBoundingClientRect();
                         const page = el.getBoundingClientRect();
                         const panel = el.querySelector('.database-panel').getBoundingClientRect();
-                        return {left: hero.left-page.left, right: page.right-hero.right, width: page.width,
-                            top: hero.top-page.top, bottom: page.bottom-panel.bottom};
+                        return {left: (hero.left-page.left)/parseFloat(getComputedStyle(el).zoom || '1'), right: (page.right-hero.right)/parseFloat(getComputedStyle(el).zoom || '1'), width: el.offsetWidth,
+                            top: (hero.top-page.top)/parseFloat(getComputedStyle(el).zoom || '1')};
                     }""")
                     assert abs(spacing['left'] - min(36, max(18.4, width * .03))) < 1
                     assert abs(spacing['right'] - min(36, max(18.4, width * .03))) < 1
                     assert spacing['width'] <= 1480
                     assert abs(spacing['top'] - 25.6) < 1
-                    assert abs(spacing['bottom'] - 36) < 1
                     if width == 1920:
-                        assert abs(height - bounds['y'] - bounds['height'] - 36) < 1
+                        assert zoom > 1
+                        hero = page.locator('.dashboard-hero').bounding_box()
+                        assert abs(hero['width'] / 1168 - zoom) < .01
+                        assert abs(hero['height'] / 136 - zoom) < .01
+                        assert page.locator('.dashboard-page').bounding_box()['y'] + page.locator('.dashboard-page').bounding_box()['height'] <= height + 1
                 assert geometry['scroll'] > geometry['client']
                 expect(footer).to_contain_text("向下滚动查看其余类型")
                 if width == 1920:
