@@ -31,17 +31,22 @@ def _prompt_new_master_password() -> str:
     return first
 
 
-def recover_vault(username: str) -> None:
-    master_password = _prompt_new_master_password()
+def recover_vault(username: str | None = None, *, profile_id: int | None = None) -> None:
     with get_db_ctx() as conn:
-        row = conn.execute(
+        rows = conn.execute(
             """SELECT users.id AS user_id, vault_profiles.* FROM users
                JOIN vault_profiles ON vault_profiles.user_id = users.id
-               WHERE users.username = ? COLLATE NOCASE""",
-            (username,),
-        ).fetchone()
-        if not row:
+               WHERE users.is_active = 1
+                 AND (? IS NULL OR users.username = ? COLLATE NOCASE)
+                 AND (? IS NULL OR users.id = ?)""",
+            (username, username, profile_id, profile_id),
+        ).fetchall()
+        if not rows:
             raise SystemExit("Vault profile not found")
+        if len(rows) != 1:
+            raise SystemExit("Multiple local vault profiles; specify --profile-id to select one")
+        row = rows[0]
+        master_password = _prompt_new_master_password()
         dek = decrypt_recovery_envelope(row["recovery_wrapped_dek"])
         try:
             wrapped = wrap_dek_for_master_password(
@@ -71,7 +76,7 @@ def recover_vault(username: str) -> None:
         action="recover-vault", object_type="vault", object_id=str(row["user_id"]),
         result="success", source="offline-cli", actor="offline-admin",
     )
-    print("Vault data key was rewrapped; sign in and confirm recovery backup.")
+    print("Vault data key was rewrapped; reopen the workbench and unlock with the new master password.")
 
 
 def backup_recovery_key(output: Path) -> None:
@@ -103,14 +108,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     recover = subparsers.add_parser("recover-vault")
-    recover.add_argument("username")
+    recover.add_argument("username", nargs="?", help=argparse.SUPPRESS)
+    recover.add_argument("--profile-id", type=int, help="Select a local profile when more than one vault exists")
     backup = subparsers.add_parser("backup-recovery-key")
     backup.add_argument("--output", required=True, type=Path)
     subparsers.add_parser("verify-recovery-key")
     args = parser.parse_args()
     run_startup_migrations()
     if args.command == "recover-vault":
-        recover_vault(args.username)
+        recover_vault(args.username, profile_id=args.profile_id)
     elif args.command == "backup-recovery-key":
         backup_recovery_key(args.output)
     else:

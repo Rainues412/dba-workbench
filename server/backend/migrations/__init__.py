@@ -100,6 +100,13 @@ def migrate(db_path: Path) -> None:
         for version, path in _migration_files():
             if version in applied:
                 continue
+            if version == 17 and conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+                # A complete SQLite backup includes WAL data and allows restoring
+                # the previous application together with its original database.
+                backup_path = db_path.with_name(db_path.stem + ".before-local-profiles.db")
+                if not backup_path.exists():
+                    with sqlite3.connect(backup_path) as backup:
+                        conn.backup(backup)
             sql = path.read_text(encoding="utf-8")
             name = path.stem.split("_", 1)[1].replace("'", "''")
             script = (

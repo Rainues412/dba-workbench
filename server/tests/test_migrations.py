@@ -55,7 +55,7 @@ def test_vault_backup_file_migration_keeps_previous_names_and_policy(tmp_path, m
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
-def test_user_profile_upgrade_preserves_existing_accounts_and_sessions(tmp_path, monkeypatch):
+def test_user_profile_upgrade_retires_credentials_and_preserves_profile_identity(tmp_path, monkeypatch):
     path = tmp_path / "pre-profile.db"
     files = migration_module._migration_files()
     with monkeypatch.context() as patch:
@@ -70,11 +70,14 @@ def test_user_profile_upgrade_preserves_existing_accounts_and_sessions(tmp_path,
     migrate(path)
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT id, username, password_hash, display_name, avatar_png, profile_revision, work_role, specialties, bio FROM users").fetchone() == (
-            3, "local-owner", "pre-upgrade-hash", "值班 DBA", b"\x01\x02\x03", 4, "", "[]", "",
+            3, "local-3", "!", "值班 DBA", b"\x01\x02\x03", 4, "", "[]", "",
         )
-        assert conn.execute("SELECT user_id, token_hash, csrf_hash FROM sessions").fetchone() == (3, "existing-session", "existing-csrf")
+        assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone() == (0,)
         assert conn.execute("SELECT roles.name FROM roles JOIN memberships ON memberships.role_id = roles.id WHERE user_id = 3").fetchone() == ("owner",)
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    with sqlite3.connect(path.with_name("pre-profile.before-local-profiles.db")) as backup:
+        assert backup.execute("SELECT username, password_hash FROM users").fetchone() == ("local-owner", "pre-upgrade-hash")
+        assert backup.execute("SELECT token_hash FROM sessions").fetchone() == ("existing-session",)
 
 
 def test_query_plan_uses_filter_indexes(tmp_path: Path) -> None:

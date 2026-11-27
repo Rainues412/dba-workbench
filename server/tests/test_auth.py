@@ -165,7 +165,10 @@ def test_desktop_login_reuses_existing_owner_without_using_the_old_password_for_
     monkeypatch.setattr(auth, "_desktop_token", "test-only-desktop-token")
     assert raw_client.post("/api/auth/desktop", headers={"X-DBA-Desktop-Token": "test-only-desktop-token"}).status_code == 204
     session = raw_client.get("/api/auth/status").json()
-    assert session["user"] == owner
+    assert session["user"] == {"id": owner["id"], "roles": owner["roles"]}
+    from backend.database import get_db_ctx
+    with get_db_ctx() as conn:
+        assert tuple(conn.execute("SELECT id, username, password_hash FROM users").fetchone()) == (owner["id"], f"local-{owner['id']}", "!")
     assert session["vault_password_only"] is True
     verified = raw_client.post(
         "/api/auth/reauthenticate",

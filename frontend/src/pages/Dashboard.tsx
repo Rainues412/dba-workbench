@@ -8,7 +8,7 @@ import { Link } from "react-router-dom";
 import { motion } from "motion/react";
 import { api, completeDashboardTask } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
-import { useProfile } from "../auth/profile";
+import { LOCAL_PROFILE_NAME, useProfile } from "../auth/profile";
 import { EmptyState, ErrorState, SkeletonBlock, SkeletonState } from "../components/States";
 import { DatabaseLabel, databaseMeta } from "../components/DatabaseLabel";
 import { DashboardNumber, useDashboardEntrance } from "../components/DashboardMetrics";
@@ -146,7 +146,7 @@ function DashboardLoadError({ label, stale, retry }: { label: string; stale: boo
 function DashboardHero() {
   const { session } = useAuth();
   const { data: profile } = useProfile(session?.user?.id);
-  const displayName = profile?.display_name || session?.user?.username;
+  const displayName = profile?.display_name || LOCAL_PROFILE_NAME;
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {

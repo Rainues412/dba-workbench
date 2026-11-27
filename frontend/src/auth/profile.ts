@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, jsonBody } from "../api/client";
 
+export const LOCAL_PROFILE_NAME = "本机用户";
+
 export type ProfileFields = {
   display_name: string;
   avatar: string | null;

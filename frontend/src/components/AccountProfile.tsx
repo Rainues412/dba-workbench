@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Camera, LockKeyhole, Plus, X } from "lucide-react";
 import { ApiError } from "../api/client";
-import { profileKey, updateProfile, useProfile, type Profile, type ProfileFields } from "../auth/profile";
+import { LOCAL_PROFILE_NAME, profileKey, updateProfile, useProfile, type Profile, type ProfileFields } from "../auth/profile";
 import { ErrorState, LoadingState } from "./States";
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -16,13 +16,12 @@ function Avatar({ name, src }: { name: string; src?: string | null }) {
   </span>;
 }
 
-export function AccountProfile({ userId, username }: {
+export function AccountProfile({ userId }: {
   userId: number;
-  username: string;
 }) {
   const client = useQueryClient();
   const profile = useProfile(userId);
-  const name = profile.data?.display_name || username;
+  const name = profile.data?.display_name || LOCAL_PROFILE_NAME;
   const [editing, setEditing] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
 
@@ -32,7 +31,7 @@ export function AccountProfile({ userId, username }: {
       <Avatar name={name} src={profile.data?.avatar} />
       <span className="user-copy"><strong>{name}</strong></span>
     </button>
-    {editing && <ProfileDialog username={username} profile={profile} onClose={() => {
+    {editing && <ProfileDialog profile={profile} onClose={() => {
       setEditing(false);
       trigger.current?.focus();
     }} onSave={async (revision, fields) => {
@@ -43,8 +42,7 @@ export function AccountProfile({ userId, username }: {
   </div>;
 }
 
-function ProfileDialog({ username, profile, onClose, onSave }: {
-  username: string;
+function ProfileDialog({ profile, onClose, onSave }: {
   profile: ReturnType<typeof useProfile>;
   onClose: () => void;
   onSave: (revision: number, fields: ProfileFields) => Promise<void>;
@@ -84,7 +82,7 @@ function ProfileDialog({ username, profile, onClose, onSave }: {
     <dialog open ref={dialog} className="modal profile-dialog" aria-labelledby={titleId}>
       <div inert={confirmDiscard}>
         <button type="button" className="icon-button profile-close" aria-label="关闭个人资料" disabled={busy} onClick={requestClose}><X size={15} /></button>
-        {profile.data ? <ProfileForm initial={profile.data} titleId={titleId} username={username} busy={busy} setBusy={setBusy}
+        {profile.data ? <ProfileForm initial={profile.data} titleId={titleId} busy={busy} setBusy={setBusy}
           onDirty={setDirty} onCancel={requestClose} onClose={onClose} onSave={onSave} reload={async () => (await profile.refetch({ throwOnError: true })).data} />
           : <div className="profile-details"><h2 id={titleId}>个人资料</h2>
             {profile.isError ? <ErrorState message="无法读取个人资料" retry={() => void profile.refetch()} />
@@ -105,10 +103,9 @@ function ProfileDialog({ username, profile, onClose, onSave }: {
   </>, document.body);
 }
 
-function ProfileForm({ initial, titleId, username, busy, setBusy, reload, onDirty, onCancel, onClose, onSave }: {
+function ProfileForm({ initial, titleId, busy, setBusy, reload, onDirty, onCancel, onClose, onSave }: {
   initial: Profile;
   titleId: string;
-  username: string;
   busy: boolean;
   setBusy: (value: boolean) => void;
   reload: () => Promise<Profile | undefined>;
@@ -215,7 +212,7 @@ function ProfileForm({ initial, titleId, username, busy, setBusy, reload, onDirt
   return <form className="profile-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <section className="profile-photo" aria-label="个人头像">
       <h2>个人头像</h2>
-      <Avatar name={fields.display_name || username} src={draft.avatar} />
+      <Avatar name={fields.display_name || LOCAL_PROFILE_NAME} src={draft.avatar} />
       <button type="button" className="button profile-primary" disabled={busy} onClick={() => fileInput.current?.click()}><Camera size={13} />更换头像</button>
       <button type="button" className="profile-remove-avatar" disabled={busy || !draft.avatar}
         onClick={() => { changeDraft({ avatar: null }); setError(""); }}>移除头像</button>
@@ -230,8 +227,8 @@ function ProfileForm({ initial, titleId, username, busy, setBusy, reload, onDirt
       <h2 id={titleId}>个人资料</h2>
       <div className="profile-fields">
         <label className="profile-field"><span>显示名称</span>
-          <input name="display_name" autoFocus value={draft.display_name} maxLength={80} placeholder={username} disabled={busy}
-            title="用于侧栏和仪表盘，留空时使用登录名" aria-invalid={tooLong || undefined}
+          <input name="display_name" autoFocus value={draft.display_name} maxLength={80} placeholder={LOCAL_PROFILE_NAME} disabled={busy}
+            title="用于侧栏和仪表盘，留空时显示本机用户" aria-invalid={tooLong || undefined}
             onChange={(event) => changeDraft({ display_name: event.target.value })} />
         </label>
         <label className="profile-field"><span>工作角色</span>

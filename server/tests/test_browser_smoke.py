@@ -11,7 +11,7 @@ from playwright.sync_api import Page, expect, sync_playwright
 
 
 OWNER = {"username": "browser-owner", "password": "test-only-browser-passphrase"}
-WORKBENCH_GREETING = re.compile(rf"^(早上好|中午好|下午好|晚上好)，{re.escape(OWNER['username'])}$")
+WORKBENCH_GREETING = re.compile(r"^(早上好|中午好|下午好|晚上好)，本机用户$")
 
 
 def _api_client(base_url: str) -> tuple[httpx.Client, str]:
@@ -55,7 +55,7 @@ def test_profile_links_sidebar_and_dashboard_across_browser_and_desktop_sessions
             page = browser.new_page(viewport={"width": 1200, "height": 780})
             _login(page, live_server)
             page.get_by_role("button", name="收起侧栏").click()
-            account = page.get_by_role("button", name=f"个人资料：{OWNER['username']}")
+            account = page.get_by_role("button", name="个人资料：本机用户")
             expect(account).not_to_contain_text("本机管理员")
             expect(page.get_by_role("button", name="退出登录")).to_have_count(0)
             account.focus()
@@ -122,7 +122,7 @@ def test_profile_links_sidebar_and_dashboard_across_browser_and_desktop_sessions
             dialog.get_by_role("button", name="移除擅长方向：Oracle 恢复").click()
             dialog.get_by_role("button", name="保存", exact=True).click()
             expect(desktop.get_by_role("heading", level=1, name=WORKBENCH_GREETING)).to_be_visible()
-            expect(desktop.get_by_role("button", name=f"个人资料：{OWNER['username']}").locator("img")).to_have_count(0)
+            expect(desktop.get_by_role("button", name="个人资料：本机用户").locator("img")).to_have_count(0)
         finally:
             browser.close()
 

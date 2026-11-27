@@ -137,13 +137,25 @@ def desktop_owner_id() -> int:
     with get_db_ctx() as conn:
         conn.execute("BEGIN IMMEDIATE")
         owner = find_local_owner_id(conn)
-        if owner is not None:
-            return owner
-        if conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
-            raise HTTPException(403, "No active local owner")
-        user_id = insert_owner(conn, "本机用户", UNSET_PASSWORD_HASH)
+        if owner is None:
+            if conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+                raise HTTPException(403, "No active local profile")
+            owner = insert_owner(conn, "本机用户", UNSET_PASSWORD_HASH)
+        # Also retire credentials created by an explicit development session
+        # before that database is opened through the desktop entry point.
+        legacy = conn.execute(
+            "SELECT id FROM users WHERE username <> 'local-' || id OR password_hash <> ?",
+            (UNSET_PASSWORD_HASH,),
+        ).fetchall()
+        for row in legacy:
+            conn.execute("UPDATE users SET username = ? WHERE id = ?", ("migration-" + secrets.token_hex(32), row[0]))
+        for row in legacy:
+            conn.execute("UPDATE users SET username = ?, password_hash = ? WHERE id = ?", (f"local-{row[0]}", UNSET_PASSWORD_HASH, row[0]))
+        if legacy:
+            conn.execute("DELETE FROM sessions")
+            conn.execute("DELETE FROM login_attempts")
         conn.commit()
-        return user_id
+        return owner
 
 
 def _session_row(token: str):

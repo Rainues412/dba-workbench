@@ -499,6 +499,10 @@ def test_restore_safety_retention_keeps_latest_five_independently(client, isolat
     assert [entry["filename"] for entry in files if entry["kind"] == "safety"] == list(reversed(safety_files[-5:]))
     assert [entry["filename"] for entry in files if entry["kind"] == "manual"] == [manual]
     before = files
+    # The last restore changes timestamps; use its resulting digest so the
+    # failure below reaches the safety-backup write instead of a conflict.
+    current = client.get("/api/vault/backup").json()
+    payload = {**proof, "confirm": "RESTORE", "expected_digest": current["digest"], "items": current["items"]}
     def fail(*args, **kwargs):
         raise OSError("test safety write failure")
     monkeypatch.setattr(vault_backups, "save", fail)

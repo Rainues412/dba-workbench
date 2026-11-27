@@ -10,7 +10,7 @@ vi.mock("../auth/AuthContext", () => ({
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it("greets the signed-in user and updates across local time periods", () => {
+it("greets the local profile and updates across local time periods", () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2026, 10, 18, 4, 59));
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, gcTime: 0 } } });
@@ -19,11 +19,11 @@ it("greets the signed-in user and updates across local time periods", () => {
   client.setQueryData(["dashboard", "database-distribution"], []);
   render(<MemoryRouter><QueryClientProvider client={client}><Dashboard /></QueryClientProvider></MemoryRouter>);
 
-  expect(screen.getByRole("heading", { level: 1, name: "晚上好，dba-owner" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: "晚上好，本机用户" })).toBeInTheDocument();
   for (const [hour, greeting] of [[5, "早上好"], [11, "中午好"], [13, "下午好"], [18, "晚上好"]] as const) {
     vi.setSystemTime(new Date(2026, 10, 18, hour - 1, 59));
     act(() => { vi.advanceTimersByTime(60_000); });
-    expect(screen.getByRole("heading", { level: 1, name: `${greeting}，dba-owner` })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: `${greeting}，本机用户` })).toBeInTheDocument();
   }
   expect(screen.queryByRole("heading", { name: "常用入口" })).not.toBeInTheDocument();
 });
@@ -35,7 +35,7 @@ describe("dashboard task queue", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     render(<MemoryRouter><QueryClientProvider client={client}><Dashboard /></QueryClientProvider></MemoryRouter>);
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("dba-owner");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("本机用户");
     expect(screen.getByRole("status", { name: "正在加载近期任务" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "正在加载数据库分布" })).toBeInTheDocument();
     await act(async () => pending.get("/api/dashboard/stats")!(Response.json({ script_count: 128, article_count: 0, task_pending: 0, task_overdue: 0, customer_count: 0, resource_count: 0, password_count: 0 })));

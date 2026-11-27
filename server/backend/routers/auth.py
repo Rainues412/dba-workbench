@@ -77,7 +77,7 @@ def _session_payload(session: dict, csrf: str | None = None) -> dict:
         "setup_required": False,
         "user": {
             "id": session["user_id"],
-            "username": session["username"],
+            **({} if desktop_login_enabled() else {"username": session["username"]}),
             "roles": list(session["roles"]),
         },
         "csrf_token": csrf,

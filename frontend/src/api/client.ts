@@ -113,7 +113,7 @@ export type Session = {
   csrf_token?: string;
   reauthenticated_until?: string | null;
   reauth_minutes?: number;
-  user?: { id: number; username: string; roles: string[] };
+  user?: { id: number; username?: string; roles: string[] };
 };
 
 export type Page<T> = {

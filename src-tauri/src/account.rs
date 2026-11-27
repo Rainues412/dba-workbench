@@ -23,7 +23,7 @@ pub async fn account_status(
         conn.pragma_update(None, "foreign_keys", true)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row = query_rows(&tx,
-            "SELECT s.id, s.reauthenticated_until, u.id AS user_id, u.username,
+            "SELECT s.id, s.reauthenticated_until, u.id AS user_id,
                 CASE WHEN u.is_active <> 0 AND datetime(s.expires_at) > CURRENT_TIMESTAMP THEN 1 ELSE 0 END AS valid,
                 GROUP_CONCAT(r.name) AS roles
              FROM sessions s JOIN users u ON u.id = s.user_id
@@ -46,7 +46,7 @@ pub async fn account_status(
         let roles: Vec<&str> = row["roles"].as_str().unwrap_or_default().split(',').filter(|role| !role.is_empty()).collect();
         Ok(json!({
             "authenticated": true, "setup_required": false, "vault_password_only": true, "reauth_minutes": 30,
-            "user": { "id": row["user_id"], "username": row["username"], "roles": roles },
+            "user": { "id": row["user_id"], "roles": roles },
             "csrf_token": hex::encode(mac.finalize().into_bytes()),
             "reauthenticated_until": row["reauthenticated_until"],
         }))
