@@ -26,6 +26,16 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                 footer = page.locator(".database-distribution-footer")
                 expect(footer).to_contain_text("显示 1–6 / 9 类")
                 expect(footer).to_contain_text("向下滚动查看其余类型")
+                first = grid.locator(".database-distribution-item").first
+                expect(first).to_have_css("border-top-width", "0px")
+                label = first.locator(".database-label")
+                label_style = label.get_attribute("style")
+                first.hover()
+                expect(first).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                assert label.get_attribute("style") == label_style
+                page.locator(".database-panel").screenshot(path=str(tmp_path / f"distribution-hover-{width}-{theme}.png"))
+                page.get_by_role("heading", name="数据库类型分布", exact=True).hover()
+                expect(first).to_have_css("background-color", "rgba(0, 0, 0, 0)")
                 geometry = grid.evaluate("""el => {
                     const rect = el.getBoundingClientRect();
                     const items = [...el.children].map(item => item.getBoundingClientRect());
