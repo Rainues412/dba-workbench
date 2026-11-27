@@ -29,16 +29,23 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                 first = grid.locator(".database-distribution-item").first
                 expect(first).to_have_css("border-top-width", "0px")
                 expect(first).to_have_css("height", "41px")
-                expect(first).to_have_css("border-bottom-width", "1px")
+                expect(first).to_have_css("border-bottom-width", "0px")
                 expect(grid).to_have_css("row-gap", "0px")
                 label = first.locator(".database-label")
+                expect(label).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                # Let the theme color transition settle before recording the resting fill.
+                page.wait_for_timeout(200)
+                background = first.evaluate("el => getComputedStyle(el).backgroundColor")
+                assert background != "rgba(0, 0, 0, 0)"
+                redis = grid.locator(".database-distribution-item").nth(5)
+                assert redis.get_attribute("style") != first.get_attribute("style")
                 label_style = label.get_attribute("style")
                 first.hover()
-                expect(first).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(first).not_to_have_css("background-color", background)
                 assert label.get_attribute("style") == label_style
                 page.locator(".database-panel").screenshot(path=str(tmp_path / f"distribution-hover-{width}-{theme}.png"))
                 page.get_by_role("heading", name="数据库类型分布", exact=True).hover()
-                expect(first).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(first).to_have_css("background-color", background)
                 geometry = grid.evaluate("""el => {
                     const rect = el.getBoundingClientRect();
                     const items = [...el.children].map(item => item.getBoundingClientRect());

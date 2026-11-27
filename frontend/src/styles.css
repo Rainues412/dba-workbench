@@ -347,9 +347,12 @@ td.row-actions { justify-content: flex-end; white-space: nowrap; }
 .database-distribution-grid:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 10px; }
 .database-distribution-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .4rem 1rem; margin-top: .7rem; padding-top: .65rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .65rem; }
 .database-distribution-footer > span:last-child { color: var(--primary); }
-.database-distribution-item { display: grid; grid-template-columns: minmax(112px, .8fr) minmax(0, 1.2fr); align-items: center; gap: .75rem; min-width: 0; padding: 0 .5rem; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent); border-radius: 7px; background: transparent; transition: background-color .16s ease; }
-.database-distribution-item:hover { background: var(--surface-soft); }
-.database-distribution-item > .database-label { justify-self: start; }
+.database-distribution-item { display: grid; grid-template-columns: minmax(112px, .8fr) minmax(0, 1.2fr); align-items: center; gap: .75rem; min-width: 0; padding: 0 .5rem; border: 0; border-radius: 7px; background: var(--distribution-tint, var(--surface-soft)); transition: background-color .16s ease; }
+.database-distribution-item:hover { background: color-mix(in srgb, var(--distribution-color, var(--primary)) 9%, var(--distribution-tint, var(--surface-soft))); }
+:root[data-theme="dark"] .database-distribution-item { background: color-mix(in srgb, var(--distribution-color, var(--primary)) 14%, var(--surface)); }
+:root[data-theme="dark"] .database-distribution-item:hover { background: color-mix(in srgb, var(--distribution-color, var(--primary)) 24%, var(--surface)); }
+:root[data-theme="dark"] .database-distribution-item > .database-label { color: color-mix(in srgb, var(--distribution-color) 55%, var(--text)) !important; }
+.database-distribution-item > .database-label { justify-self: start; background: transparent !important; }
 .database-label { display: inline-flex; align-items: center; max-width: 100%; gap: .5rem; padding: .28rem .55rem .28rem .3rem; border-radius: 8px; font-size: .7rem; }
 .database-label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .database-logo { display: grid; flex: 0 0 auto; place-items: center; width: 24px; height: 24px; }
