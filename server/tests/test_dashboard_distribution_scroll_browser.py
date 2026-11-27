@@ -24,10 +24,13 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                 grid.evaluate("el => el.scrollTop = 0")
                 grid.scroll_into_view_if_needed()
                 footer = page.locator(".database-distribution-footer")
-                expect(footer).to_contain_text("显示 1–6 / 9 类")
+                expect(footer).to_contain_text("显示 1–7 / 9 类")
                 expect(footer).to_contain_text("向下滚动查看其余类型")
                 first = grid.locator(".database-distribution-item").first
                 expect(first).to_have_css("border-top-width", "0px")
+                expect(first).to_have_css("height", "41px")
+                expect(first).to_have_css("border-bottom-width", "1px")
+                expect(grid).to_have_css("row-gap", "0px")
                 label = first.locator(".database-label")
                 label_style = label.get_attribute("style")
                 first.hover()
@@ -42,13 +45,13 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                     return { bottom: rect.bottom, height: rect.height,
                         scroll: el.scrollHeight, client: el.clientHeight,
                         columns: getComputedStyle(el).gridTemplateColumns.split(' ').length,
-                        sixthBottom: items[5].bottom, seventhTop: items[6].top };
+                        seventhBottom: items[6].bottom, eighthTop: items[7].top };
                 }""")
                 assert geometry["scroll"] > geometry["client"]
-                assert abs(geometry["height"] - (6 * 52 + 5 * 10.4)) < 2
+                assert abs(geometry["height"] - (7 * 41)) < 2
                 assert geometry["columns"] == 1
-                assert geometry["sixthBottom"] <= geometry["bottom"] + 1
-                assert geometry["seventhTop"] >= geometry["bottom"]
+                assert geometry["seventhBottom"] <= geometry["bottom"] + 1
+                assert geometry["eighthTop"] >= geometry["bottom"]
                 assert grid.evaluate("""el => [...el.children].every(row => {
                     const label = row.querySelector('.database-label').getBoundingClientRect();
                     const bar = row.querySelector('.database-bar-row').getBoundingClientRect();
@@ -61,7 +64,7 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                 assert page.evaluate("scrollY") == before
                 grid.evaluate("el => el.scrollTop = el.scrollHeight")
                 assert grid.evaluate("el => el.lastElementChild.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1")
-                expect(footer).to_contain_text("显示 4–9 / 9 类")
+                expect(footer).to_contain_text("显示 3–9 / 9 类")
                 expect(footer).to_contain_text("已显示全部类型")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.locator(".database-panel").screenshot(path=str(tmp_path / f"distribution-scrolled-{width}-{theme}.png"))
