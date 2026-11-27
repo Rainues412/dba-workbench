@@ -30,9 +30,13 @@ def test_delete_confirmation_layout_focus_pending_and_retry(live_server, tmp_pat
                 page.set_viewport_size({"width": width, "height": 1000})
                 page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
                 expect(dialog.get_by_text(title, exact=True)).to_be_visible()
+                expect(dialog).to_have_css("transform", "none")
                 assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")
                 bounds = dialog.bounding_box()
                 assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width
+                assert bounds["width"] <= 360 and abs(bounds["y"] - 16) < 1
+                assert page.locator(".app-dialog-shade").evaluate("node => getComputedStyle(node).backdropFilter") == "none"
+                expect(dialog.get_by_text("删除后无法撤销，请确认不再需要这条记录。", exact=True)).to_have_count(0)
                 page.screenshot(path=str(tmp_path / f"delete-confirmation-{width}-{theme}.png"))
             page.keyboard.press("Escape")
             expect(dialog).to_have_count(0)

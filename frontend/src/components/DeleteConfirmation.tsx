@@ -25,14 +25,13 @@ export function DeleteConfirmation({ name, module, onClose, onConfirm }: {
     catch (reason) { setError(reason instanceof Error ? reason.message : "删除失败，请重试。"); }
     finally { submitting.current = false; setBusy(false); }
   }
-  return <AppDialog className="modal delete-confirmation" role="alertdialog" labelledBy={`${id}-title`} describedBy={`${id}-description ${id}-name`} initialFocus={cancel} onClose={close}>
+  return <AppDialog className="modal delete-confirmation" role="alertdialog" labelledBy={`${id}-title`} describedBy={`${id}-name`} initialFocus={cancel} onClose={close}>
     <DialogFocusBoundary>
       <div className="modal-header">
         <div className="delete-confirmation-heading"><span className="delete-confirmation-icon"><Trash2 size={22} aria-hidden="true" /></span><h2 id={`${id}-title`}>确认删除这条记录？</h2></div>
         <button type="button" className="icon-button modal-close" aria-label="关闭删除确认" onClick={close} disabled={busy}><X size={18} /></button>
       </div>
       <div className="delete-confirmation-record"><span>{module}</span><strong id={`${id}-name`} title={name}>{name}</strong></div>
-      <p id={`${id}-description`} className="delete-confirmation-description">删除后无法撤销，请确认不再需要这条记录。</p>
       {error && <p className="alert error" role="alert">{error}</p>}
       <div className="modal-actions">
         <button ref={cancel} type="button" className="button" aria-disabled={busy || undefined} onClick={close}>取消</button>

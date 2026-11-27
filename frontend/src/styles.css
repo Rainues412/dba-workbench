@@ -415,16 +415,17 @@ td.row-actions { justify-content: flex-end; white-space: nowrap; }
 .modal-header { margin-bottom: 1.1rem; padding-bottom: .9rem; border-bottom: 1px solid var(--border); }
 .modal-header h2 { margin-bottom: 0; }
 .modal-actions { justify-content: flex-end; padding-top: .2rem; }
-.modal.delete-confirmation { width:min(460px, calc(100vw - 2rem)); height:fit-content; }
+.modal.delete-confirmation { width:min(360px, calc(100vw - 2rem)); height:fit-content; }
+.app-dialog-layer > .delete-confirmation { inset:calc(var(--app-dialog-top) + 16px) 0 auto; margin:0 auto; }
+.app-dialog-layer:has(> .delete-confirmation) > .app-dialog-shade { backdrop-filter:none; }
 .delete-confirmation .modal-header { border:0; padding:0; margin-bottom:1.25rem; align-items:flex-start; }
 .delete-confirmation-heading { display:flex; align-items:center; gap:.75rem; min-width:0; }
 .delete-confirmation-heading h2 { font-size:1.1rem; line-height:1.5; }
 .delete-confirmation-icon { display:grid; place-items:center; flex:none; width:42px; height:42px; border-radius:12px; background:var(--danger-soft); color:var(--danger); }
-.delete-confirmation-record { padding:.85rem 1rem; border:1px solid var(--border); border-radius:var(--radius); background:var(--surface-soft); }
+.delete-confirmation-record { padding:0; }
 .delete-confirmation-record > span { display:block; margin-bottom:.35rem; font-size:.75rem; color:var(--muted); }
 .delete-confirmation-record strong { display:block; line-height:1.6; overflow-wrap:anywhere; }
-.delete-confirmation-description { margin:1rem 0 1.25rem; color:var(--muted); font-size:.85rem; line-height:1.7; }
-.delete-confirmation .modal-actions { gap:.65rem; }
+.delete-confirmation .modal-actions { margin-top:1.1rem; gap:.65rem; }
 .delete-confirmation .modal-actions .button { min-width:90px; }
 .delete-confirmation .button[aria-disabled="true"] { opacity:.55; cursor:default; }
 .delete-confirmation-spinner { animation:spin 1s linear infinite; }
