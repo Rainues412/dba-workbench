@@ -66,10 +66,18 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                     spacing = page.locator('.dashboard-page').evaluate("""el => {
                         const hero = el.querySelector('.dashboard-hero').getBoundingClientRect();
                         const workspace = el.parentElement.getBoundingClientRect();
-                        return {left: hero.left-workspace.left, right: workspace.right-hero.right};
+                        const page = el.getBoundingClientRect();
+                        const panel = el.querySelector('.database-panel').getBoundingClientRect();
+                        return {left: hero.left-page.left, right: page.right-hero.right, width: page.width,
+                            top: hero.top-page.top, bottom: page.bottom-panel.bottom};
                     }""")
                     assert abs(spacing['left'] - min(36, max(18.4, width * .03))) < 1
                     assert abs(spacing['right'] - min(36, max(18.4, width * .03))) < 1
+                    assert spacing['width'] <= 1480
+                    assert abs(spacing['top'] - 25.6) < 1
+                    assert abs(spacing['bottom'] - 36) < 1
+                    if width == 1920:
+                        assert abs(height - bounds['y'] - bounds['height'] - 36) < 1
                 assert geometry['scroll'] > geometry['client']
                 expect(footer).to_contain_text("向下滚动查看其余类型")
                 if width == 1920:
