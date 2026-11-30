@@ -86,6 +86,8 @@ py -3.12 -m venv .runtime\.venv
 
 需要 Windows Rust MSVC 工具链和前端依赖。预览使用独立的数据库和 WebView2 配置。
 
+Rust 宿主已接入数据库升级，编译时嵌入与 Python 服务共用的 SQL 迁移，保留旧库升级前备份并拒绝未来版本数据库。目前预览仍依赖 Python 提供页面、会话、保险箱和部分本机能力，尚未切换为无 Python 的安装版。
+
 ```powershell
 cargo build --locked --manifest-path src-tauri/Cargo.toml
 .\.runtime\.venv\Scripts\python.exe tools/windows/launch_dba_workbench_tauri.py --executable src-tauri/target/debug/dba-workbench-tauri.exe --work-dir '<现有测试目录>'

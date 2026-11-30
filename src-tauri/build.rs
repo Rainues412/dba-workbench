@@ -34,6 +34,30 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    let root = std::path::Path::new("../server/backend/migrations");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let mut files: Vec<_> = std::fs::read_dir(root)
+        .expect("read migrations")
+        .map(|entry| entry.expect("migration entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "sql"))
+        .collect();
+    files.sort();
+    let mut generated = String::from("pub const MIGRATIONS: &[(i64, &str, &str)] = &[\n");
+    for (index, path) in files.iter().enumerate() {
+        let stem = path.file_stem().unwrap().to_str().unwrap();
+        let (version, name) = stem.split_once('_').expect("migration filename");
+        let version: usize = version.parse().expect("migration number");
+        assert_eq!(version, index + 1, "migration versions must be contiguous");
+        let sql = std::fs::read_to_string(path).expect("migration SQL");
+        generated.push_str(&format!("({version}, {name:?}, {sql:?}),\n"));
+    }
+    assert!(!files.is_empty(), "database migrations are required");
+    generated.push_str("];\n");
+    std::fs::write(
+        std::path::Path::new(&std::env::var_os("OUT_DIR").unwrap()).join("migrations.rs"),
+        generated,
+    )
+    .expect("embed migrations");
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),

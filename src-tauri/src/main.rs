@@ -5,6 +5,7 @@ mod customers;
 mod dashboard;
 mod desktop_db;
 mod libraries;
+mod migrations;
 mod resources;
 mod search;
 mod tasks;
@@ -63,10 +64,7 @@ fn main() {
                 .filter(|path| path.is_absolute())
                 .ok_or_else(|| io::Error::other("请从工作台启动入口指定数据目录"))?;
             let db_path = data_dir.join("workspace.db");
-            rusqlite::Connection::open_with_flags(
-                &db_path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-            )?;
+            migrations::migrate(&db_path)?;
             let source_port = env::var("DBA_TAURI_PORT")
                 .ok()
                 .map(|port| port.parse::<u16>())
