@@ -17,11 +17,13 @@ pub async fn account_status(
         return Ok(json!({"authenticated": false, "setup_required": false}));
     };
     let path = workspace.path.clone();
+    let native = workspace.native_session.is_some();
     tauri::async_runtime::spawn_blocking(move || {
         let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if native {tx.execute("UPDATE sessions SET expires_at=strftime('%Y-%m-%dT%H:%M:%S+00:00','now','+12 hours') WHERE token_hash=?1",[hex::encode(Sha256::digest(&token))])?;}
         let row = query_rows(&tx,
             "SELECT s.id, s.reauthenticated_until, u.id AS user_id,
                 CASE WHEN u.is_active <> 0 AND datetime(s.expires_at) > CURRENT_TIMESTAMP THEN 1 ELSE 0 END AS valid,
@@ -45,7 +47,7 @@ pub async fn account_status(
         mac.update(b"dba-workbench-csrf-v1");
         let roles: Vec<&str> = row["roles"].as_str().unwrap_or_default().split(',').filter(|role| !role.is_empty()).collect();
         Ok(json!({
-            "authenticated": true, "setup_required": false, "vault_password_only": true, "reauth_minutes": 30,
+            "authenticated": true, "setup_required": false, "vault_password_only": true, "reauth_minutes": 30,"desktop":native,
             "user": { "id": row["user_id"], "roles": roles },
             "csrf_token": hex::encode(mac.finalize().into_bytes()),
             "reauthenticated_until": row["reauthenticated_until"],

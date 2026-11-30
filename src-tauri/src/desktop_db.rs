@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub struct Workspace {
     pub path: PathBuf,
     pub origin: tauri::Url,
+    pub native_session: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -19,6 +20,12 @@ pub struct CommandError {
     status: u16,
     message: String,
 }
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+impl std::error::Error for CommandError {}
 
 impl CommandError {
     pub fn new(status: u16, message: impl Into<String>) -> Self {
@@ -85,8 +92,11 @@ pub fn query_rows(
 
 pub fn session_token(window: &WebviewWindow, workspace: &Workspace) -> Result<Option<String>> {
     let current = window.url().map_err(|_| CommandError::unauthorized())?;
-    if current.origin() != workspace.origin.origin() {
+    if window.label() != "main" || current.origin() != workspace.origin.origin() {
         return Err(CommandError::unauthorized());
+    }
+    if let Some(token) = &workspace.native_session {
+        return Ok(Some(token.clone()));
     }
     let cookies = window
         .cookies_for_url(workspace.origin.clone())

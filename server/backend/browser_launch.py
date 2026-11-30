@@ -26,6 +26,35 @@ def find_edge() -> Path | None:
     return None
 
 
+def discover_browsers() -> list[dict[str, str]]:
+    import winreg
+    result = [{"name": "系统默认浏览器", "path": ""}]
+    seen: set[str] = set()
+    for name, executable, relative in (
+        ("Microsoft Edge", "msedge.exe", "Microsoft/Edge/Application/msedge.exe"),
+        ("Google Chrome", "chrome.exe", "Google/Chrome/Application/chrome.exe"),
+        ("Mozilla Firefox", "firefox.exe", "Mozilla Firefox/firefox.exe"),
+        ("Brave", "brave.exe", "BraveSoftware/Brave-Browser/Application/brave.exe"),
+    ):
+        candidates = []
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(hive, rf"Software\Microsoft\Windows\CurrentVersion\App Paths\{executable}") as key:
+                    candidates.append(Path(winreg.QueryValue(key, None).strip('"')))
+            except OSError:
+                pass
+        for variable in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            if os.environ.get(variable):
+                candidates.append(Path(os.environ[variable]) / relative)
+        for path in candidates:
+            identity = str(path).casefold()
+            if path.is_file() and identity not in seen:
+                result.append({"name": name, "path": str(path)})
+                seen.add(identity)
+                break
+    return result
+
+
 def _browser_windows() -> dict[int, str]:
     import ctypes
     from ctypes import wintypes

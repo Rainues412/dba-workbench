@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-DEFAULTS = {"silent_start": False, "close_to_tray": True}
+DEFAULTS = {"silent_start": False, "close_to_tray": True, "browser_enabled": False, "browser_path": ""}
 
 
 class WindowsStartup:
@@ -53,15 +53,18 @@ class DesktopSettings:
         self.startup = startup
         self.native_window = False
         self._lock = threading.RLock()
+        self.selected_browsers: set[str] = set()
 
     def options(self) -> dict:
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return DEFAULTS.copy()
-        if not isinstance(value, dict) or set(value) != set(DEFAULTS) or any(type(v) is not bool for v in value.values()):
+        if not isinstance(value, dict) or set(value) - set(DEFAULTS) or any(
+            type(v) is not (str if key == "browser_path" else bool) for key, v in value.items()
+        ):
             raise ValueError("窗口与启动设置格式不正确。")
-        return value
+        return {**DEFAULTS, **value}
 
     def read(self) -> dict:
         with self._lock:
@@ -74,6 +77,10 @@ class DesktopSettings:
                 "startup_conflict": registered is not None and registered != self.startup.command,
                 "native_window": self.native_window,
                 "revision": int(digest[:12], 16) + 1,
+                "supports_browser_mode": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")),
+                "browser_component_ready": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")),
+                "browser_running": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")),
+                "browser_url": f"http://127.0.0.1:{os.environ.get('DBA_PORT', '8686')}/",
             }
 
     def close_to_tray(self) -> bool:
@@ -94,6 +101,14 @@ class DesktopSettings:
             if "close_to_tray" in changes and not self.native_window:
                 raise HTTPException(409, "关闭到托盘需要使用桌面窗口。")
             options = {key: changes.get(key, before[key]) for key in DEFAULTS}
+            if any(key in changes for key in ("browser_enabled", "browser_path")) and not os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST"):
+                raise HTTPException(409, "浏览器访问由独立桌面宿主管理。")
+            if "browser_path" in changes and changes["browser_path"]:
+                from backend.browser_launch import discover_browsers
+                permitted = {entry["path"] for entry in discover_browsers()} | self.selected_browsers | {before["browser_path"]}
+                path = Path(changes["browser_path"])
+                if str(path) not in permitted or not path.is_absolute() or not path.is_file() or path.suffix.lower() != ".exe":
+                    raise HTTPException(422, "请从浏览器列表或文件选择窗口选择有效的浏览器程序。")
             old_registration = self.startup.read()
             temporary = self.path.with_suffix(".tmp")
             self.path.parent.mkdir(parents=True, exist_ok=True)

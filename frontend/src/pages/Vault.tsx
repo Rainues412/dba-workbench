@@ -546,6 +546,10 @@ function DesktopVaultGate({ initialized, busy, onSubmit, onForgot }: {
 }
 
 function DesktopVaultRecovery({ onClose, onChanged }: { onClose: () => void; onChanged: () => Promise<void> }) {
+  const diagnostics = useQuery({ queryKey: ["vault", "diagnostics"], queryFn: desktopVaultApi.diagnostics });
+  const recoveryExecutable = diagnostics.data?.recovery_executable;
+  const recoveryDirectory = diagnostics.data?.database_path.replace(/[^\\/]+$/, "").replace(/[\\/]$/, "");
+  const quote = (value: string) => `'${value.replace(/'/g, "''")}'`;
   const questions = useQuery({ queryKey: ["vault", "recovery-questions"], queryFn: desktopVaultApi.recoveryQuestions, staleTime: 0 });
   const [ticket, setTicket] = useState("");
   const [error, setError] = useState("");
@@ -620,9 +624,12 @@ function DesktopVaultRecovery({ onClose, onChanged }: { onClose: () => void; onC
             <li>安装版默认为 <code>%LOCALAPPDATA%\DBA Workbench\data</code>。</li>
           </ul>
         </li>
-        <li><strong>运行恢复命令</strong><br />在项目的 <code>server</code> 文件夹打开 PowerShell，依次执行以下命令。请将数据库文件夹路径替换为实际值，无需填写用户名。
+        <li><strong>运行恢复命令</strong><br />{recoveryExecutable ? <>打开 PowerShell，执行以下命令，无需填写用户名。
+          <pre className="vault-recovery-command"><code>{`& ${quote(recoveryExecutable)} --recover-vault --data-dir ${quote(recoveryDirectory || "workspace.db 所在文件夹的完整路径")} | Out-Host`}</code></pre>
+        </> : <>在项目的 <code>server</code> 文件夹打开 PowerShell，依次执行以下命令。请将数据库文件夹路径替换为实际值，无需填写用户名。
           <pre className="vault-recovery-command"><code>$env:DBA_DATA_DIR = 'workspace.db 所在文件夹的完整路径'</code></pre>
           <pre className="vault-recovery-command"><code>..\.runtime\.venv\Scripts\python.exe -m backend.admin recover-vault</code></pre>
+        </>}
         </li>
         <li><strong>设置新主密码</strong><br />按提示输入两遍新主密码（至少 {MIN_VAULT_MASTER_PASSWORD_LENGTH} 位）。成功后重新打开工作台，使用新主密码解锁。</li>
       </ol>

@@ -31,6 +31,9 @@
 .preference-switch:has(:focus-visible) { outline:2px solid var(--primary); outline-offset:3px; }
 .preference-row kbd { padding:5px 8px; border:1px solid var(--border); border-radius:4px; background:var(--surface-soft); font:11px Consolas,monospace; color:var(--text); white-space:nowrap; }
 .preference-row .button { flex-shrink:0; }
+.browser-access-settings { min-width:0; }
+.browser-access-settings > p { font-size:11px; line-height:1.8; overflow-wrap:anywhere; }
+.browser-access-settings .preference-row small { max-width:56ch; }
 .vault-backup-settings { display:grid; gap:12px; margin-top:20px; container-type:inline-size; }
 .vault-backup-settings > h4,.vault-backup-heading h5 { margin:0; color:var(--text-strong); font-size:14px; font-weight:600; }
 .vault-backup-location { display:grid; gap:12px; padding:12px; border:1px solid var(--border); border-radius:10px; }

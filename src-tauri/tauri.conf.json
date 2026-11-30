@@ -1,9 +1,10 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "DBA 工作台",
-  "identifier": "com.dba-workbench.migration",
+  "identifier": "com.dba-workbench.desktop",
   "build": {
-    "devUrl": "http://127.0.0.1:5174"
+    "devUrl": "http://127.0.0.1:5174",
+    "frontendDist": "../server/frontend_dist"
   },
   "app": {
     "windows": [

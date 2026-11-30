@@ -3,7 +3,7 @@
   "identifier": "workbench",
   "description": "Local workbench data and window controls",
   "windows": ["main"],
-  "remote": { "urls": ["http://127.0.0.1:*/*"] },
+  "remote": { "urls": ["http://127.0.0.1:*/*", "http://dba.localhost/*"] },
   "permissions": [
     "core:window:allow-close",
     "core:window:allow-is-maximized",
@@ -41,6 +41,9 @@
     "allow-global-search",
     "allow-desktop-painted",
     "allow-account-status",
-    "allow-vault-profile"
+    "allow-vault-profile",
+    "allow-native-request",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }

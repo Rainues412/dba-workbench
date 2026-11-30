@@ -7,13 +7,15 @@ import { savePreference, usePreference, type Preference } from "../preferences";
 import { MIN_VAULT_MASTER_PASSWORD_LENGTH } from "../vault/masterPassword";
 import { desktopVaultApi, useDesktopVaultUnlocked } from "../vault/desktopVault";
 import { AppDialog } from "./AppDialog";
-import { desktopSettingsApi, useDesktopSettings } from "../desktopSettings";
+import { desktopSettingsApi, useDesktopSettings, type DesktopChanges, type BrowserChoice } from "../desktopSettings";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { VaultBackupRestore } from "./VaultBackupRestore";
 
 const sections = [
   ["appearance", "外观与阅读", Monitor, "字号 字体 动画 行号 换行 密度 导航栏位置 菜单 侧栏 左 右 顶部 底部"],
   ["workspace", "工作区", BookOpenText, "脚本 置顶 文档 信息"],
-  ["window", "窗口与启动", Power, "开机 自启 静默 窗口 关闭 最小化 托盘"],
+  ["window", "窗口与启动", Power, "开机 自启 静默 窗口 关闭 最小化 托盘 浏览器 独立访问"],
   ["security", "密码库安全", Database, "密码 保险箱 主密码 解锁 锁定 安全 数据位置 备份 恢复 导入"],
   ["shortcuts", "快捷键", Keyboard, "按键 搜索 保存 打开"],
   ["about", "关于", Info, "版本 内容"],
@@ -37,11 +39,25 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
   const [changing, setChanging] = useState(false);
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [windowBusy, setWindowBusy] = useState(false);
+  const [browserBusy, setBrowserBusy] = useState(false);
+  const [extraBrowser, setExtraBrowser] = useState<BrowserChoice | null>(null);
+  const [componentProgress, setComponentProgress] = useState<{ phase: string; received: number; total?: number | null } | null>(null);
   const visible = sections.filter(([id, label, , terms]) =>
     (desktop || id !== "window") && (!query.trim() || `${label} ${terms}`.includes(query.trim())));
   const active = query.trim() ? visible[0]?.[0] : section;
   const client = useQueryClient();
   const windowSettings = useDesktopSettings(desktop && active === "window");
+  const browsers = useQuery({ queryKey: ["desktop", "browsers"], queryFn: desktopSettingsApi.browsers, enabled: desktop && active === "window" && Boolean(windowSettings.data?.supports_browser_mode) });
+  const browserChoices = [...(browsers.data ?? [{ name: "系统默认浏览器", path: "" }])];
+  if (extraBrowser && !browserChoices.some((browser) => browser.path === extraBrowser.path)) browserChoices.push(extraBrowser);
+  if (windowSettings.data?.browser_path && !browserChoices.some((browser) => browser.path === windowSettings.data?.browser_path)) browserChoices.push({ name: "已选择的浏览器", path: windowSettings.data.browser_path });
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ phase: string; received: number; total?: number | null }>("browser-component-progress", (event) => { if (!disposed) setComponentProgress(event.payload); }).then((stop) => { if (disposed) stop(); else unlisten = stop; }).catch(() => undefined);
+    return () => { disposed = true; unlisten?.(); };
+  }, []);
   const unlocked = useDesktopVaultUnlocked();
   const auto = useQuery({ queryKey: ["vault", "auto-status"], queryFn: ({ signal }) => desktopVaultApi.autoStatus(signal), enabled: desktop && active === "security" });
   const diagnostics = useQuery({ queryKey: ["vault", "diagnostics"], queryFn: desktopVaultApi.diagnostics, enabled: desktop && active === "security" });
@@ -62,16 +78,29 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
     try { savePreference(key, value); markSaved(); }
     catch { setSavedAt(0); setError("无法保存偏好，请检查本地存储后重试。"); }
   }
-  async function updateWindow(name: "auto_start" | "silent_start" | "close_to_tray", enabled: boolean) {
+  async function saveWindow(changes: DesktopChanges) {
     if (!windowSettings.data || windowBusy) return;
     setWindowBusy(true); setError(""); setSavedAt(0);
     try {
-      client.setQueryData(["desktop", "settings"], await desktopSettingsApi.update({ [name]: enabled }, windowSettings.data.revision));
+      client.setQueryData(["desktop", "settings"], await desktopSettingsApi.update(changes, windowSettings.data.revision));
       markSaved();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "窗口与启动设置保存失败。");
       void windowSettings.refetch();
-    } finally { setWindowBusy(false); }
+    } finally { setWindowBusy(false); setComponentProgress(null); }
+  }
+  function updateWindow(name: "auto_start" | "silent_start" | "close_to_tray", enabled: boolean) { return saveWindow({ [name]: enabled }); }
+  async function browserAction(action: "pick" | "open" | "remove") {
+    if (browserBusy || windowBusy) return;
+    setBrowserBusy(true); setError("");
+    try {
+      if (action === "pick") {
+        const picked = await desktopSettingsApi.pickBrowser();
+        if (picked) { setExtraBrowser(picked); await saveWindow({ browser_path: picked.path }); }
+      } else if (action === "open") await desktopSettingsApi.openBrowser();
+      else client.setQueryData(["desktop", "settings"], await desktopSettingsApi.removeComponent());
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "浏览器操作失败，请重试。"); }
+    finally { setBrowserBusy(false); }
   }
   async function setAutoUnlock(enabled: boolean) {
     setAutoBusy(true); setError("");
@@ -140,6 +169,33 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
                 disabled={windowBusy || windowSettings.isFetching || (name === "auto_start" && windowSettings.data.startup_conflict) || (name === "close_to_tray" && !windowSettings.data.native_window)}
                 onChange={(enabled) => void updateWindow(name, enabled)} />
             </label>)}
+            {windowSettings.data.supports_browser_mode && <section className="browser-access-settings" aria-label="独立浏览器访问设置">
+              <label className="preference-row"><span><strong>独立浏览器访问</strong><small>首次开启会下载服务组件。开启后，下次启动使用所选浏览器打开工作台；关闭后恢复桌面窗口。</small></span>
+                <Toggle label="独立浏览器访问" checked={Boolean(windowSettings.data.browser_enabled)} disabled={windowBusy || browserBusy || windowSettings.isFetching}
+                  onChange={(enabled) => void saveWindow({ browser_enabled: enabled })} />
+              </label>
+              {windowBusy && <p role="status">{componentProgress?.phase === "downloading" ? `正在下载服务组件${componentProgress.total ? ` ${Math.floor(componentProgress.received / componentProgress.total * 100)}%` : "…"}` : componentProgress?.phase === "verifying" ? "正在校验服务组件…" : componentProgress?.phase === "installing" ? "正在安装服务组件…" : "正在保存启动方式…"}</p>}
+              {windowSettings.data.browser_error && <p role="alert">{windowSettings.data.browser_error}</p>}
+              {windowSettings.data.browser_enabled && <>
+                <label className="preference-row"><span><strong>打开工作台的浏览器</strong><small>浏览器不可用时使用系统默认浏览器。</small></span>
+                  <select aria-label="打开工作台的浏览器" title={windowSettings.data.browser_path || "系统默认浏览器"} value={windowSettings.data.browser_path ?? ""} disabled={windowBusy || browserBusy}
+                    onChange={(event) => void saveWindow({ browser_path: event.target.value })}>
+                    {browserChoices.map((browser) => <option key={browser.path} value={browser.path}>{browser.name}</option>)}
+                  </select>
+                </label>
+                {browsers.isError && <p role="alert">无法读取浏览器列表。<button type="button" className="button" onClick={() => void browsers.refetch()}>重试</button></p>}
+                <div className="modal-actions">
+                  <button type="button" className="button" disabled={windowBusy || browserBusy} onClick={() => void browserAction("pick")}>选择浏览器程序</button>
+                  <button type="button" className="button" disabled={windowBusy || browserBusy} onClick={() => void browserAction("open")}>{browserBusy ? "正在处理…" : "立即打开"}</button>
+                </div>
+                {windowSettings.data.browser_url && <p>本机访问地址：<span>{windowSettings.data.browser_url}</span></p>}
+                <p className="muted">静默启动时仍仅显示托盘图标。浏览器窗口关闭后，工作台继续驻留托盘。</p>
+              </>}
+              {!windowSettings.data.browser_enabled && windowSettings.data.browser_component_ready && <>
+                <button type="button" className="button" disabled={windowBusy || browserBusy || windowSettings.data.browser_running} onClick={() => void browserAction("remove")}>移除浏览器服务组件</button>
+                {windowSettings.data.browser_running && <p className="muted">本次服务仍在运行，退出并重新打开工作台后可移除组件。</p>}
+              </>}
+            </section>}
           </>}
         </>}
         {active === "security" && <><h3>密码库安全</h3>{desktop && <>

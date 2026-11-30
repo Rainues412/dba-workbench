@@ -413,7 +413,9 @@ def auto_unlock(request: Request, response: Response):
 def diagnostics(request: Request):
     with get_db_ctx() as conn:
         count = conn.execute("SELECT COUNT(*) FROM vault_items WHERE user_id = ?", (_user(request),)).fetchone()[0]
-    return {"database_path": str(Path(database.DB_PATH).resolve()), "credential_count": count}
+    import os
+    return {"database_path": str(Path(database.DB_PATH).resolve()), "credential_count": count,
+            "recovery_executable": os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")}
 
 
 @router.get("/recovery-public-key")

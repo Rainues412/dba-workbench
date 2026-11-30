@@ -1,5 +1,6 @@
 """DBA Workspace local server and built React application host."""
 import asyncio
+import os
 import io
 import sys
 import threading
@@ -48,12 +49,13 @@ async def lifespan(_: FastAPI):
             except TimeoutError:
                 continue
 
-    backups = asyncio.create_task(schedule_vault_backups())
+    backups = None if os.environ.get("DBA_NATIVE_BACKUP_SCHEDULER") == "true" else asyncio.create_task(schedule_vault_backups())
     try:
         yield
     finally:
         stop.set()
-        await backups
+        if backups is not None:
+            await backups
 
 
 app = FastAPI(title="DBA 工作台 API", version="0.5", lifespan=lifespan)

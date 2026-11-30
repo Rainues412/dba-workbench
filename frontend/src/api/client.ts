@@ -69,6 +69,25 @@ export async function api<T>(
     }
   }
 
+  if (isTauri() && (window as Window & { __DBA_NATIVE__?: boolean }).__DBA_NATIVE__) {
+    const headers = new Headers(init.headers);
+    let body: unknown;
+    if (init.body !== undefined) {
+      if (typeof init.body !== "string") throw new Error("本机接口需要 JSON 请求。");
+      body = JSON.parse(init.body);
+    }
+    try {
+      return await invokeDesktop<T>("native_request", {
+        path, method: (init.method ?? "GET").toUpperCase(), body: body ?? null,
+        revision: init.revision ?? null, csrfToken,
+        vaultToken: headers.get("X-DBA-Vault-Token") ?? vaultAccessToken,
+      }, init.signal ?? undefined);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 403 && error.message === "Vault unlock required") window.dispatchEvent(new Event(VAULT_LOCKED_EVENT));
+      throw error;
+    }
+  }
+
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   if (init.body !== undefined && !headers.has("Content-Type")) {

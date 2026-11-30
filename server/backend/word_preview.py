@@ -23,81 +23,9 @@ _conversion_lock = threading.Lock()
 # Documents.Open / ExportAsFixedFormat are the same native APIs used by
 # https://github.com/AlJohri/docx2pdf and https://github.com/ncdai/docx2pdf-win.
 # All paths are process environment values, never interpolated into the script.
-_EXPORT_SCRIPT = r"""
-$ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public class WordWindow {
-    [DllImport("user32.dll")]
-    public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
-}
-'@
-$previous = @(Get-Process WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-$word = $null
-$document = $null
-$probe = $null
-$owned = $false
-$links = $null
-$noSave = 0
-try {
-    $word = New-Object -ComObject Word.Application
-    $probe = $word.Documents.Add()
-    [uint32]$wordProcess = 0
-    [WordWindow]::GetWindowThreadProcessId([IntPtr]$probe.Windows.Item(1).Hwnd, [ref]$wordProcess) | Out-Null
-    if ($wordProcess -eq 0 -or $previous -contains $wordProcess) {
-        throw 'Could not create an independent Word instance.'
-    }
-    $owned = $true
-    $probe.Close([ref]$noSave)
-    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($probe) | Out-Null
-    $probe = $null
-    $process = Get-Process -Id $wordProcess
-    @{ pid = $wordProcess; started = $process.StartTime.ToUniversalTime().Ticks.ToString() } |
-        ConvertTo-Json -Compress | Set-Content -LiteralPath $env:DBA_WORD_PID_FILE -Encoding UTF8
-    $word.Visible = $false
-    $word.DisplayAlerts = 0
-    $word.AutomationSecurity = 3
-    $links = $word.Options.UpdateLinksAtOpen
-    $word.Options.UpdateLinksAtOpen = $false
-    $password = [Guid]::NewGuid().ToString('N')
-    $missing = [Type]::Missing
-    $document = $word.Documents.Open($env:DBA_WORD_SOURCE, $false, $true, $false,
-        $password, $password, $false, $password, $password, $missing, $missing, $false)
-    $document.ExportAsFixedFormat($env:DBA_WORD_OUTPUT, 17, $false, 0)
-} finally {
-    if ($null -ne $probe) {
-        try { $probe.Close([ref]$noSave) } finally {
-            [Runtime.InteropServices.Marshal]::FinalReleaseComObject($probe) | Out-Null
-        }
-    }
-    if ($null -ne $document) {
-        try { $document.Close([ref]$noSave) } finally {
-            [Runtime.InteropServices.Marshal]::FinalReleaseComObject($document) | Out-Null
-        }
-    }
-    if ($owned -and $null -ne $word) {
-        try {
-            if ($null -ne $links) { $word.Options.UpdateLinksAtOpen = $links }
-        } finally { $word.Quit([ref]$noSave) }
-    }
-    if ($null -ne $word) {
-        [Runtime.InteropServices.Marshal]::FinalReleaseComObject($word) | Out-Null
-    }
-}
-"""
+_EXPORT_SCRIPT = Path(__file__).with_name("word_export.ps1").read_text(encoding="utf-8")
 
-_CLEANUP_SCRIPT = r"""
-$ErrorActionPreference = 'SilentlyContinue'
-$owner = Get-Content -LiteralPath $env:DBA_WORD_PID_FILE -Raw | ConvertFrom-Json
-if ($null -ne $owner) {
-    $process = Get-Process -Id ([int]$owner.pid)
-    if ($process.ProcessName -eq 'WINWORD' -and
-        $process.StartTime.ToUniversalTime().Ticks.ToString() -eq $owner.started) {
-        Stop-Process -Id $process.Id
-    }
-}
-"""
+_CLEANUP_SCRIPT = Path(__file__).with_name("word_cleanup.ps1").read_text(encoding="utf-8")
 
 
 class WordPreviewError(RuntimeError):

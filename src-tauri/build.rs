@@ -31,9 +31,15 @@ const COMMANDS: &[&str] = &[
     "desktop_painted",
     "account_status",
     "vault_profile",
+    "native_request",
 ];
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=VITE_APP_VERSION");
+    println!(
+        "cargo:rustc-env=DBA_APP_VERSION={}",
+        std::env::var("VITE_APP_VERSION").unwrap_or_else(|_| "0.1.0".into())
+    );
     let root = std::path::Path::new("../server/backend/migrations");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files: Vec<_> = std::fs::read_dir(root)
