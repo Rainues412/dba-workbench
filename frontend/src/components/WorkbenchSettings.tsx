@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { BookOpenText, Check, Circle, Database, Info, Keyboard, Monitor, Power, Settings, X } from "lucide-react";
+import { ArrowUpRight, BookOpenText, Check, Circle, Database, Info, Keyboard, Monitor, Power, Settings, Trash2, X } from "lucide-react";
 import { api, VAULT_LOCKED_EVENT } from "../api/client";
 import { savePreference, usePreference, type Preference } from "../preferences";
 import { MIN_VAULT_MASTER_PASSWORD_LENGTH } from "../vault/masterPassword";
@@ -47,6 +47,10 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
   const active = query.trim() ? visible[0]?.[0] : section;
   const client = useQueryClient();
   const windowSettings = useDesktopSettings(desktop && active === "window");
+  const componentRemovalReason = !windowSettings.data?.browser_component_ready ? "尚未安装独立组件。"
+    : windowSettings.data.browser_component_removable === false ? "当前使用共用环境，无独立组件可移除。"
+    : windowSettings.data.browser_enabled ? "请先关闭浏览器访问。"
+    : windowSettings.data.browser_running ? "退出并重新打开工作台后可移除组件。" : undefined;
   const browsers = useQuery({ queryKey: ["desktop", "browsers"], queryFn: desktopSettingsApi.browsers, enabled: desktop && active === "window" && Boolean(windowSettings.data?.supports_browser_mode) });
   const browserChoices = [...(browsers.data ?? [{ name: "系统默认浏览器", path: "" }])];
   if (extraBrowser && !browserChoices.some((browser) => browser.path === extraBrowser.path)) browserChoices.push(extraBrowser);
@@ -169,28 +173,27 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
                 disabled={windowBusy || windowSettings.isFetching || (name === "auto_start" && windowSettings.data.startup_conflict) || (name === "close_to_tray" && !windowSettings.data.native_window)}
                 onChange={(enabled) => void updateWindow(name, enabled)} />
             </label>)}
-            {windowSettings.data.supports_browser_mode && <section className="browser-access-settings" aria-label="独立浏览器访问设置">
-              <label className="preference-row"><span><strong>独立浏览器访问</strong><small>开启后，下次启动使用浏览器。{!windowSettings.data.browser_component_ready && "首次开启需下载组件。"}</small></span>
-                <Toggle label="独立浏览器访问" checked={Boolean(windowSettings.data.browser_enabled)} disabled={windowBusy || browserBusy || windowSettings.isFetching}
+            {windowSettings.data.supports_browser_mode && <section className="browser-access-settings" aria-label="浏览器访问设置">
+              <label className="preference-row"><span><strong>浏览器访问</strong><small>开启后，下次启动使用浏览器。{!windowSettings.data.browser_component_ready && "首次开启需下载组件。"}</small></span>
+                <Toggle label="浏览器访问" checked={Boolean(windowSettings.data.browser_enabled)} disabled={windowBusy || browserBusy || windowSettings.isFetching}
                   onChange={(enabled) => void saveWindow({ browser_enabled: enabled })} />
               </label>
               {windowBusy && <p className="browser-access-feedback" role="status">{componentProgress?.phase === "downloading" ? `正在下载组件${componentProgress.total ? ` ${Math.floor(componentProgress.received / componentProgress.total * 100)}%` : "…"}` : componentProgress?.phase === "verifying" ? "正在校验组件…" : componentProgress?.phase === "installing" ? "正在安装组件…" : "正在保存…"}</p>}
               {windowSettings.data.browser_error && <p className="browser-access-feedback" role="alert">{windowSettings.data.browser_error}</p>}
               {windowSettings.data.browser_enabled && <>
-                <div className="preference-row browser-choice-row"><strong>浏览器</strong><div className="browser-choice-controls">
-                  <select aria-label="打开工作台的浏览器" title={windowSettings.data.browser_path || "系统默认浏览器"} value={windowSettings.data.browser_path ?? ""} disabled={windowBusy || browserBusy}
+                <div className="preference-row browser-choice-row"><label htmlFor="workbench-browser">浏览器</label><div className="browser-choice-controls">
+                  <select id="workbench-browser" aria-label="打开工作台的浏览器" title={windowSettings.data.browser_path || "系统默认浏览器"} value={windowSettings.data.browser_path ?? ""} disabled={windowBusy || browserBusy}
                     onChange={(event) => void saveWindow({ browser_path: event.target.value })}>
                     {browserChoices.map((browser) => <option key={browser.path} value={browser.path}>{browser.name}</option>)}
                   </select>
-                  <button type="button" className="browser-text-action" aria-label="选择浏览器程序" disabled={windowBusy || browserBusy} onClick={() => void browserAction("pick")}>选择程序</button>
-                  <button type="button" className="button small" disabled={windowBusy || browserBusy} onClick={() => void browserAction("open")}>{browserBusy ? "处理中…" : "立即打开"}</button>
+                  <button type="button" className="button" aria-label="选择浏览器程序" disabled={windowBusy || browserBusy} onClick={() => void browserAction("pick")}>选择程序</button>
+                  <button type="button" className="button primary browser-open-button" disabled={windowBusy || browserBusy} onClick={() => void browserAction("open")}><ArrowUpRight aria-hidden="true" />{browserBusy ? "处理中…" : "立即打开"}</button>
                 </div></div>
                 {browsers.isError && <p role="alert">无法读取浏览器列表。<button type="button" className="button" onClick={() => void browsers.refetch()}>重试</button></p>}
               </>}
-              {!windowSettings.data.browser_enabled && windowSettings.data.browser_component_ready && windowSettings.data.browser_component_removable !== false && <div className="browser-component-actions">
-                {windowSettings.data.browser_running && <p id="browser-component-hint">退出后重新打开，即可移除组件。</p>}
-                <button type="button" className="browser-text-action" aria-label="移除浏览器服务组件" aria-describedby={windowSettings.data.browser_running ? "browser-component-hint" : undefined} disabled={windowBusy || browserBusy || windowSettings.data.browser_running} onClick={() => void browserAction("remove")}>移除组件</button>
-              </div>}
+              <div className="browser-component-actions"><span title={componentRemovalReason}>
+                <button type="button" className="browser-text-action" aria-label="移除浏览器服务组件" aria-description={componentRemovalReason} disabled={windowBusy || browserBusy || windowSettings.isFetching || Boolean(componentRemovalReason)} onClick={() => void browserAction("remove")}><Trash2 aria-hidden="true" />移除组件</button>
+              </span></div>
             </section>}
           </>}
         </>}

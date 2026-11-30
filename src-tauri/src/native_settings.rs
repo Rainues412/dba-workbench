@@ -750,7 +750,7 @@ pub fn request(
         }
         ("POST", "/api/desktop/browser/open") => {
             if !state.settings.load()?.browser_enabled {
-                return Err(CommandError::new(409, "请先开启独立浏览器访问。"));
+                return Err(CommandError::new(409, "请先开启浏览器访问。"));
             }
             state.settings.ensure_component()?;
             state.settings.start_service(&mut state.files)?;

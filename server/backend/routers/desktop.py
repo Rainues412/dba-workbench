@@ -75,7 +75,7 @@ def open_browser(request: Request, settings: DesktopSettings = Depends(_settings
     from pathlib import Path
     from backend import auth
     if not settings.options()["browser_enabled"] or not os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST"):
-        raise HTTPException(409, "请先开启独立浏览器访问。")
+        raise HTTPException(409, "请先开启浏览器访问。")
     url = f"http://127.0.0.1:{os.environ.get('DBA_PORT', '8686')}/#desktop={auth._desktop_token}"
     path = settings.options()["browser_path"]
     if path and Path(path).is_file():

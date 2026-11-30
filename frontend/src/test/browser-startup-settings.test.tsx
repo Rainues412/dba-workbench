@@ -19,6 +19,10 @@ function harness(overrides: Partial<DesktopSettings> = {}, update?: (changes: Re
       }
       return Response.json(settings);
     }
+    if (path === "/api/desktop/browser-component" && init?.method === "DELETE") {
+      settings = { ...settings, browser_component_ready: false, browser_component_removable: false };
+      return Response.json(settings);
+    }
     return Response.json({});
   });
   vi.stubGlobal("fetch", fetcher);
@@ -30,15 +34,15 @@ function harness(overrides: Partial<DesktopSettings> = {}, update?: (changes: Re
 
 it("places browser access under window and startup and defaults it to off", async () => {
   harness();
-  expect(await screen.findByRole("switch", { name: "独立浏览器访问" })).not.toBeChecked();
+  expect(await screen.findByRole("switch", { name: "浏览器访问" })).not.toBeChecked();
   expect(screen.queryByRole("combobox", { name: "打开工作台的浏览器" })).not.toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "独立浏览器访问设置" })).toHaveTextContent("首次开启需下载组件");
+  expect(screen.getByRole("region", { name: "浏览器访问设置" })).toHaveTextContent("首次开启需下载组件");
 });
 
 it("waits for installation and saving before enabling the browser startup preference", async () => {
   let finish!: (response: Response) => void;
   const fetcher = harness({}, () => new Promise((resolve) => { finish = resolve; }));
-  const toggle = await screen.findByRole("switch", { name: "独立浏览器访问" });
+  const toggle = await screen.findByRole("switch", { name: "浏览器访问" });
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle).toBeDisabled());
   expect(toggle).not.toBeChecked();
@@ -53,7 +57,7 @@ it("waits for installation and saving before enabling the browser startup prefer
 
 it("keeps Tauri startup selected when the component download fails", async () => {
   harness({}, async () => Response.json({ detail: "组件下载失败" }, { status: 503 }));
-  const toggle = await screen.findByRole("switch", { name: "独立浏览器访问" });
+  const toggle = await screen.findByRole("switch", { name: "浏览器访问" });
   fireEvent.click(toggle);
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("组件下载失败"));
   expect(toggle).not.toBeChecked();
@@ -72,13 +76,35 @@ it("saves the selected browser separately from startup and silent options", asyn
 
 it("does not remove a browser component that is still serving the current session", async () => {
   harness({ browser_component_ready: true, browser_running: true });
-  expect(await screen.findByRole("button", { name: "移除浏览器服务组件" })).toBeDisabled();
-  expect(screen.getByText("退出后重新打开，即可移除组件。")).toBeVisible();
+  const remove = await screen.findByRole("button", { name: "移除浏览器服务组件" });
+  expect(remove).toBeDisabled();
+  expect(remove).toHaveAttribute("aria-description", "退出并重新打开工作台后可移除组件。");
 });
 
-it("does not offer to remove a reused source environment", async () => {
+it("keeps removal discoverable without deleting a reused source environment", async () => {
   harness({ browser_component_ready: true, browser_component_removable: false });
-  await screen.findByRole("switch", { name: "独立浏览器访问" });
-  expect(screen.queryByRole("button", { name: "移除浏览器服务组件" })).not.toBeInTheDocument();
+  const remove = await screen.findByRole("button", { name: "移除浏览器服务组件" });
+  expect(remove).toBeVisible();
+  expect(remove).toBeDisabled();
+  expect(remove).toHaveAttribute("aria-description", "当前使用共用环境，无独立组件可移除。");
   expect(screen.queryByText("首次开启需下载组件。")).not.toBeInTheDocument();
+});
+
+it("keeps removal visible while browser access is enabled", async () => {
+  harness({ browser_enabled: true, browser_component_ready: true, browser_component_removable: true });
+  const remove = await screen.findByRole("button", { name: "移除浏览器服务组件" });
+  expect(remove).toBeVisible();
+  expect(remove).toBeDisabled();
+  expect(remove).toHaveAttribute("aria-description", "请先关闭浏览器访问。");
+});
+
+it("removes an installed inactive component and keeps the entry visible afterward", async () => {
+  const fetcher = harness({ browser_component_ready: true, browser_component_removable: true });
+  const remove = await screen.findByRole("button", { name: "移除浏览器服务组件" });
+  expect(remove).toBeEnabled();
+  fireEvent.click(remove);
+  await waitFor(() => expect(fetcher.mock.calls.some(([path, init]) => path === "/api/desktop/browser-component" && init?.method === "DELETE")).toBe(true));
+  await waitFor(() => expect(remove).toHaveAttribute("aria-description", "尚未安装独立组件。"));
+  expect(remove).toBeVisible();
+  expect(remove).toBeDisabled();
 });
