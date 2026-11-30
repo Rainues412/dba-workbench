@@ -32,7 +32,7 @@ it("places browser access under window and startup and defaults it to off", asyn
   harness();
   expect(await screen.findByRole("switch", { name: "独立浏览器访问" })).not.toBeChecked();
   expect(screen.queryByRole("combobox", { name: "打开工作台的浏览器" })).not.toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "独立浏览器访问设置" })).toHaveTextContent("首次开启会下载服务组件");
+  expect(screen.getByRole("region", { name: "独立浏览器访问设置" })).toHaveTextContent("首次开启需下载组件");
 });
 
 it("waits for installation and saving before enabling the browser startup preference", async () => {
@@ -73,5 +73,12 @@ it("saves the selected browser separately from startup and silent options", asyn
 it("does not remove a browser component that is still serving the current session", async () => {
   harness({ browser_component_ready: true, browser_running: true });
   expect(await screen.findByRole("button", { name: "移除浏览器服务组件" })).toBeDisabled();
-  expect(screen.getByText("本次服务仍在运行，退出并重新打开工作台后可移除组件。")).toBeVisible();
+  expect(screen.getByText("退出后重新打开，即可移除组件。")).toBeVisible();
+});
+
+it("does not offer to remove a reused source environment", async () => {
+  harness({ browser_component_ready: true, browser_component_removable: false });
+  await screen.findByRole("switch", { name: "独立浏览器访问" });
+  expect(screen.queryByRole("button", { name: "移除浏览器服务组件" })).not.toBeInTheDocument();
+  expect(screen.queryByText("首次开启需下载组件。")).not.toBeInTheDocument();
 });

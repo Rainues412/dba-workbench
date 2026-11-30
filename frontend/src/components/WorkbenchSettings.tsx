@@ -170,31 +170,27 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
                 onChange={(enabled) => void updateWindow(name, enabled)} />
             </label>)}
             {windowSettings.data.supports_browser_mode && <section className="browser-access-settings" aria-label="独立浏览器访问设置">
-              <label className="preference-row"><span><strong>独立浏览器访问</strong><small>首次开启会下载服务组件。开启后，下次启动使用所选浏览器打开工作台；关闭后恢复桌面窗口。</small></span>
+              <label className="preference-row"><span><strong>独立浏览器访问</strong><small>开启后，下次启动使用浏览器。{!windowSettings.data.browser_component_ready && "首次开启需下载组件。"}</small></span>
                 <Toggle label="独立浏览器访问" checked={Boolean(windowSettings.data.browser_enabled)} disabled={windowBusy || browserBusy || windowSettings.isFetching}
                   onChange={(enabled) => void saveWindow({ browser_enabled: enabled })} />
               </label>
-              {windowBusy && <p role="status">{componentProgress?.phase === "downloading" ? `正在下载服务组件${componentProgress.total ? ` ${Math.floor(componentProgress.received / componentProgress.total * 100)}%` : "…"}` : componentProgress?.phase === "verifying" ? "正在校验服务组件…" : componentProgress?.phase === "installing" ? "正在安装服务组件…" : "正在保存启动方式…"}</p>}
-              {windowSettings.data.browser_error && <p role="alert">{windowSettings.data.browser_error}</p>}
+              {windowBusy && <p className="browser-access-feedback" role="status">{componentProgress?.phase === "downloading" ? `正在下载组件${componentProgress.total ? ` ${Math.floor(componentProgress.received / componentProgress.total * 100)}%` : "…"}` : componentProgress?.phase === "verifying" ? "正在校验组件…" : componentProgress?.phase === "installing" ? "正在安装组件…" : "正在保存…"}</p>}
+              {windowSettings.data.browser_error && <p className="browser-access-feedback" role="alert">{windowSettings.data.browser_error}</p>}
               {windowSettings.data.browser_enabled && <>
-                <label className="preference-row"><span><strong>打开工作台的浏览器</strong><small>浏览器不可用时使用系统默认浏览器。</small></span>
+                <div className="preference-row browser-choice-row"><strong>浏览器</strong><div className="browser-choice-controls">
                   <select aria-label="打开工作台的浏览器" title={windowSettings.data.browser_path || "系统默认浏览器"} value={windowSettings.data.browser_path ?? ""} disabled={windowBusy || browserBusy}
                     onChange={(event) => void saveWindow({ browser_path: event.target.value })}>
                     {browserChoices.map((browser) => <option key={browser.path} value={browser.path}>{browser.name}</option>)}
                   </select>
-                </label>
+                  <button type="button" className="browser-text-action" aria-label="选择浏览器程序" disabled={windowBusy || browserBusy} onClick={() => void browserAction("pick")}>选择程序</button>
+                  <button type="button" className="button small" disabled={windowBusy || browserBusy} onClick={() => void browserAction("open")}>{browserBusy ? "处理中…" : "立即打开"}</button>
+                </div></div>
                 {browsers.isError && <p role="alert">无法读取浏览器列表。<button type="button" className="button" onClick={() => void browsers.refetch()}>重试</button></p>}
-                <div className="modal-actions">
-                  <button type="button" className="button" disabled={windowBusy || browserBusy} onClick={() => void browserAction("pick")}>选择浏览器程序</button>
-                  <button type="button" className="button" disabled={windowBusy || browserBusy} onClick={() => void browserAction("open")}>{browserBusy ? "正在处理…" : "立即打开"}</button>
-                </div>
-                {windowSettings.data.browser_url && <p>本机访问地址：<span>{windowSettings.data.browser_url}</span></p>}
-                <p className="muted">静默启动时仍仅显示托盘图标。浏览器窗口关闭后，工作台继续驻留托盘。</p>
               </>}
-              {!windowSettings.data.browser_enabled && windowSettings.data.browser_component_ready && <>
-                <button type="button" className="button" disabled={windowBusy || browserBusy || windowSettings.data.browser_running} onClick={() => void browserAction("remove")}>移除浏览器服务组件</button>
-                {windowSettings.data.browser_running && <p className="muted">本次服务仍在运行，退出并重新打开工作台后可移除组件。</p>}
-              </>}
+              {!windowSettings.data.browser_enabled && windowSettings.data.browser_component_ready && windowSettings.data.browser_component_removable !== false && <div className="browser-component-actions">
+                {windowSettings.data.browser_running && <p id="browser-component-hint">退出后重新打开，即可移除组件。</p>}
+                <button type="button" className="browser-text-action" aria-label="移除浏览器服务组件" aria-describedby={windowSettings.data.browser_running ? "browser-component-hint" : undefined} disabled={windowBusy || browserBusy || windowSettings.data.browser_running} onClick={() => void browserAction("remove")}>移除组件</button>
+              </div>}
             </section>}
           </>}
         </>}
