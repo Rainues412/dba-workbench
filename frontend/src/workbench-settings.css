@@ -41,7 +41,7 @@
 .browser-choice-controls { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; min-width:0; }
 .browser-choice-controls select { width:100%; max-width:100%; min-width:0; height:34px; }
 .browser-choice-controls .button { min-height:34px; height:34px; padding:0 12px; gap:5px; font-size:12px; white-space:nowrap; }
-.browser-choice-controls .browser-open-button { background:var(--primary); box-shadow:none; }
+.browser-choice-controls .button.browser-open-button { background:var(--primary); box-shadow:none; }
 .browser-choice-controls .browser-open-button svg { width:14px; height:14px; }
 :root[data-theme="dark"] .browser-choice-controls .browser-open-button,
 :root[data-theme="dark"] .browser-choice-controls .browser-open-button:hover:not(:disabled) { color:var(--bg); }
