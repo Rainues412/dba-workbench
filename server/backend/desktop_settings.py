@@ -79,6 +79,7 @@ class DesktopSettings:
                 "revision": int(digest[:12], 16) + 1,
                 "supports_browser_mode": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")),
                 "browser_component_ready": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")),
+                "browser_component_removable": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")) and not os.environ.get("DBA_NATIVE_SOURCE_ROOT"),
                 "browser_running": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")),
                 "browser_url": f"http://127.0.0.1:{os.environ.get('DBA_PORT', '8686')}/",
             }

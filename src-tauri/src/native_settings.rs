@@ -42,6 +42,7 @@ pub struct Settings {
     pub active_browser: bool,
     pub last_error: Option<String>,
     root: PathBuf,
+    source_root: Option<PathBuf>,
     selected_browsers: std::collections::HashSet<PathBuf>,
 }
 fn io_error(_: impl std::fmt::Display) -> CommandError {
@@ -114,6 +115,7 @@ impl Settings {
             active_browser: false,
             last_error: None,
             root: root.into(),
+            source_root: std::env::var_os("DBA_NATIVE_SOURCE_ROOT").map(PathBuf::from),
             selected_browsers: Default::default(),
         }
     }
@@ -231,6 +233,8 @@ impl Settings {
             .as_ref()
             .map(|url| url.split('#').next().unwrap_or(url)));
         result["browser_component_ready"] = json!(self.component_python().is_some());
+        result["browser_component_removable"] =
+            json!(self.source_python().is_none() && self.component_root().is_dir());
         result["browser_error"] = json!(self.last_error);
         result["supports_browser_mode"] = json!(true);
         Ok(result)
@@ -354,10 +358,10 @@ impl Settings {
             .join(self.version())
     }
     fn source_python(&self) -> Option<(PathBuf, PathBuf)> {
-        let source = PathBuf::from(std::env::var_os("DBA_NATIVE_SOURCE_ROOT")?);
+        let source = self.source_root.as_ref()?;
         let python = source.join(".runtime/.venv/Scripts/pythonw.exe");
         (python.is_file() && source.join("server/browser_service.py").is_file())
-            .then_some((python, source))
+            .then_some((python, source.clone()))
     }
     fn component_python(&self) -> Option<PathBuf> {
         if let Some((python, _)) = self.source_python() {
@@ -412,10 +416,14 @@ impl Settings {
             .get(format!("{base}/{name}.sha256"))
             .send()
             .and_then(|r| r.error_for_status())
-            .map_err(|_| {
+            .map_err(|error| {
                 CommandError::new(
                     503,
-                    "该版本的浏览器服务组件尚不可下载，已保留 Tauri 启动方式。",
+                    if error.status() == Some(reqwest::StatusCode::NOT_FOUND) {
+                        "当前版本尚未提供浏览器组件。"
+                    } else {
+                        "组件下载失败，请检查网络后重试。"
+                    },
                 )
             })?
             .text()
@@ -651,6 +659,9 @@ impl Settings {
         Ok(())
     }
     pub fn remove_component(&mut self) -> Result<()> {
+        if self.source_python().is_some() {
+            return Err(CommandError::new(409, "当前使用源码环境，无需移除组件。"));
+        }
         if self.load()?.browser_enabled || self.browser.is_some() {
             return Err(CommandError::new(
                 409,
@@ -928,6 +939,16 @@ mod tests {
             .get(format!("{origin}/api/auth/status"))
             .send()
             .is_err());
+        // Removal must not make a valid component impossible to install again.
+        state.settings.ensure_component().unwrap();
+        assert!(state.settings.component_python().is_some());
+        assert_eq!(
+            state.settings.read().unwrap()["browser_component_removable"],
+            true
+        );
+        state.settings.remove_component().unwrap();
+        assert!(!state.settings.component_root().exists());
+        assert!(db.is_file());
         // A ZIP-slip payload with a correct download hash still cannot be installed.
         let mut output = std::io::Cursor::new(Vec::new());
         {
@@ -943,5 +964,29 @@ mod tests {
         assert!(!root.join("escape.exe").exists());
         drop(state);
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn source_environment_is_reusable_but_never_removed() {
+        let home = std::env::temp_dir().join(format!("source-component-{}", uuid::Uuid::new_v4()));
+        let source = home.join("source");
+        let python = source.join(".runtime/.venv/Scripts/pythonw.exe");
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::create_dir_all(source.join("server")).unwrap();
+        fs::write(&python, b"test-only").unwrap();
+        fs::write(source.join("server/browser_service.py"), b"test-only").unwrap();
+        let mut settings = Settings::new(&home.join("data"));
+        settings.source_root = Some(source.clone());
+        assert_eq!(settings.read().unwrap()["browser_component_ready"], true);
+        assert_eq!(
+            settings.read().unwrap()["browser_component_removable"],
+            false
+        );
+        settings.ensure_component().unwrap();
+        assert!(settings.remove_component().is_err());
+        assert!(python.is_file());
+        assert!(source.join("server/browser_service.py").is_file());
+        assert!(!settings.component_root().exists());
+        fs::remove_dir_all(home).unwrap();
     }
 }

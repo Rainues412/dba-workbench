@@ -12,6 +12,7 @@ export type DesktopSettings = {
   browser_enabled?: boolean;
   browser_path?: string;
   browser_component_ready?: boolean;
+  browser_component_removable?: boolean;
   browser_running?: boolean;
   browser_url?: string | null;
   browser_error?: string | null;
