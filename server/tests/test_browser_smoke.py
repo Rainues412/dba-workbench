@@ -160,7 +160,7 @@ def test_edge_setup_crud_and_vault_starts_locked(live_server: str) -> None:
             page.get_by_role("heading", name="创建新保险箱").wait_for()
             assert page.get_by_text("默认 PIN", exact=False).count() == 0
             assert page.locator('input[name="master_password"]').get_attribute("type") == "password"
-            assert page.locator('input[name="master_password"]').get_attribute("minlength") == "9"
+            assert page.locator('input[name="master_password"]').get_attribute("minlength") == "6"
             page.get_by_placeholder("登录密码").fill(OWNER["password"])
             page.get_by_role("button", name="验证 30 分钟").click()
             page.get_by_text("已验证", exact=True).wait_for()

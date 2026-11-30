@@ -99,8 +99,8 @@ def test_knowledge_topics_platforms_and_preview(live_server, tmp_path, monkeypat
             expect(categories.get_by_role("button")).to_have_count(3)
             categories.get_by_role("button", name="安全与权限 1", exact=True).click()
             record = page.locator(".library-record").filter(has_text="Windows安全分类首篇文章")
-            page.once("dialog", lambda dialog: dialog.accept())
             record.get_by_role("button", name="删除记录", exact=True).click()
+            page.get_by_role("alertdialog").get_by_role("button", name="确认删除", exact=True).click()
             # The last article was removed; the same topic must disappear automatically.
             expect(categories.get_by_role("button", name="安全与权限 1", exact=True)).to_have_count(0)
             expect(categories.get_by_role("button", name="安全与权限 0", exact=True)).to_have_count(0)
