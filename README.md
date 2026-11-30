@@ -67,29 +67,44 @@
 
 ## 从源码运行
 
-需要 Windows x64 和 Python 3.12 x64。仓库包含生产前端，重新构建前端时需要 Node.js 22.12+（推荐 24.x）。
+原生桌面使用 Tauri 2、Rust 和系统 WebView2，核心功能无需 Python。需要 Windows x64、Rust MSVC 工具链；重新构建前端需要 Node.js 22.12+（推荐 24.x）。以下改造在源码中提供，已发布安装包以对应版本说明为准。
 
 ```powershell
 git clone --recurse-submodules https://github.com/Rainues412/dba-workbench.git
 Set-Location dba-workbench
-py -3.12 -m venv .runtime\.venv
-.\.runtime\.venv\Scripts\python.exe -m pip install -r server\requirements.txt
-.\.runtime\.venv\Scripts\pythonw.exe tools\windows\launch_dba_workbench.py
+Push-Location frontend
+npm ci
+npm run build
+Pop-Location
+cargo build --locked --manifest-path src-tauri/Cargo.toml
+.\tools\windows\launch_dba_workbench_native.ps1 -HostPath src-tauri\target\debug\dba-workbench-tauri.exe
 ```
 
-启动器使用 WebView2，缺少运行时则回退到浏览器。「设置 → 窗口与启动」可调整开机启动、静默启动和关闭时最小化到托盘。
+该入口沿用源码目录的 `server/workspace.db`、`.runtime/webview`、启动偏好及目录授权，不启动 FastAPI。数据库迁移、个人资料、保险箱加密、备份、密保和文件能力均由 Rust 提供，迁移 SQL 与 HTTP 服务共用，升级前保留旧库副本并拒绝未来版本数据库。
+
+「设置 → 窗口与启动」可调整开机启动、静默启动、关闭时最小化到托盘及**独立浏览器访问**。浏览器访问默认关闭；安装版首次开启会下载与版本匹配的独立服务组件，校验 SHA-256 后安装便携 Python 和 HTTP 依赖。可选择系统默认浏览器、检测到的浏览器或手动选择 EXE。开启后下次正常启动自动打开所选浏览器，关闭后下次启动恢复 Tauri 窗口；静默启动仍驻留托盘。服务只监听本机回环地址，与原生桌面使用同一数据库。关闭后重启可移除组件。
+
+组件由发布流程单独生成并作为同版本 Release 资产上传；尚未发布对应资产时会保留原启动方式并提示下载失败。源码模式若已安装 `.runtime/.venv`，可复用 Python 环境与源码服务，无需下载。Java、LibreOffice 和 kkFileView 继续随主安装包提供，不随浏览器服务拆分；它们仍是安装包体积的主要来源。LibreOffice 自带的内部 Python 支持文件随引擎保留，工作台桌面核心不调用它们。
+
+离线恢复不依赖 Python。完全退出工作台，将恢复私钥放回数据库目录，在 PowerShell 执行以下命令，按提示隐藏输入两遍新主密码。恢复只重包数据密钥，保留保险箱内容并清除旧会话；实际命令也可在保险箱恢复窗口查看。
+
+```powershell
+& '工作台 EXE 的完整路径' --recover-vault --data-dir 'workspace.db 所在文件夹' | Out-Host
+& '工作台 EXE 的完整路径' --verify-recovery-key --data-dir 'workspace.db 所在文件夹'
+& '工作台 EXE 的完整路径' --backup-recovery-key --data-dir 'workspace.db 所在文件夹' --output '独立备份文件夹'
+```
 
 如需在源码模式预览 Office、PDF 等文件，可通过 `DBA_FILE_VIEWER_HOME` 指向已构建的查看器目录。[查看器构建脚本](packaging/windows/build-file-viewer.ps1)
 
 <details>
-<summary>Tauri 桌面宿主开发预览</summary>
+<summary>保留的 Python/HTTP 开发入口</summary>
 
-需要 Windows Rust MSVC 工具链和前端依赖。预览使用独立的数据库和 WebView2 配置。
-
-Rust 宿主已接入数据库升级，编译时嵌入与 Python 服务共用的 SQL 迁移，保留旧库升级前备份并拒绝未来版本数据库。目前预览仍依赖 Python 提供页面、会话、保险箱和部分本机能力，尚未切换为无 Python 的安装版。
+旧 Python 桌面入口与 Tauri/HTTP 联调入口继续保留供兼容调试，需 Python 3.12 x64。联调预览使用独立数据库及 WebView2 配置。
 
 ```powershell
-cargo build --locked --manifest-path src-tauri/Cargo.toml
+py -3.12 -m venv .runtime\.venv
+.\.runtime\.venv\Scripts\python.exe -m pip install -r server\requirements.txt
+.\.runtime\.venv\Scripts\pythonw.exe tools\windows\launch_dba_workbench.py
 .\.runtime\.venv\Scripts\python.exe tools/windows/launch_dba_workbench_tauri.py --executable src-tauri/target/debug/dba-workbench-tauri.exe --work-dir '<现有测试目录>'
 ```
 
@@ -106,9 +121,10 @@ npm ci
 npm test -- --run
 npm run build
 Pop-Location
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
-前端构建输出到 `server/frontend_dist`。Windows 安装包使用 [构建脚本](packaging/windows/build-installer.ps1) 生成。
+前端构建输出到 `server/frontend_dist`。Windows 安装包使用 [构建脚本](packaging/windows/build-installer.ps1) 生成：Rust Release EXE 内嵌前端，主安装包只包含原生宿主、完整预览引擎及 WebView2 引导程序。打包时仅移除 kkFileView 中 Windows 无法使用的 Linux JavaCPP 二进制依赖，校验保留库及预览资产完整性。独立浏览器服务由 [组件构建脚本](packaging/windows/build-browser-component.ps1) 生成 ZIP 和校验文件；主程序默认不携带 Python、FastAPI 或 Python 桌面依赖。
 
 运行依赖使用基础版 Uvicorn；开发热重载使用的 `watchfiles` 单独列在 `server/requirements-dev.txt`，开发调试前请安装该清单。
 

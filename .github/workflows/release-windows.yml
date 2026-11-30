@@ -34,7 +34,7 @@ jobs:
           cache: "pip"
           cache-dependency-path: |
             server/requirements.txt
-            server/requirements-build.txt
+            server/requirements-service.txt
             server/requirements-dev.txt
 
       - name: Set up Node.js 24
@@ -44,20 +44,18 @@ jobs:
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Test and build frontend
+      - name: Install development dependencies
         shell: pwsh
         run: |
           Push-Location frontend
           try {
             npm ci
             if ($LASTEXITCODE -ne 0) { throw "Frontend dependency installation failed." }
-            npm test -- --run
-            if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed." }
-            npm run build
-            if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
           } finally {
             Pop-Location
           }
+          python -m pip install -r server/requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw "Backend dependency installation failed." }
 
       - name: Require versioned release notes
         shell: pwsh
@@ -73,8 +71,6 @@ jobs:
             throw "Release tag must use v<major>.<minor>.<patch>."
           }
           $outputRoot = Join-Path $env:RUNNER_TEMP "DBA-Workbench-release"
-          $venvRoot = Join-Path $outputRoot ".build\venv"
-          python -m venv $venvRoot
           .\packaging\windows\build-installer.ps1 `
             -OutputDirectory $outputRoot `
             -Version $version
@@ -93,6 +89,9 @@ jobs:
           }
           $releaseInstaller = Join-Path $assetRoot "DBA-Workbench-Setup-$version-x64.exe"
           $releaseChecksum = "$releaseInstaller.sha256"
+          $browserComponent = Join-Path $assetRoot "DBA-Workbench-Browser-Service-$version-windows-x64.zip"
+          $browserChecksum = "$browserComponent.sha256"
+          if (-not (Test-Path $browserComponent) -or -not (Test-Path $browserChecksum)) { throw "Browser service component was not generated." }
           Copy-Item -LiteralPath $installer -Destination $releaseInstaller
           $hash = (Get-FileHash -LiteralPath $releaseInstaller -Algorithm SHA256).Hash
           Set-Content -LiteralPath $releaseChecksum -Value "$hash *$(Split-Path -Leaf $releaseInstaller)" -Encoding ascii
@@ -102,6 +101,8 @@ jobs:
           gh release create $env:RELEASE_TAG `
             $releaseInstaller `
             $releaseChecksum `
+            $browserComponent `
+            $browserChecksum `
             --repo $env:GITHUB_REPOSITORY `
             --title "DBA 工作台 v$version" `
             --notes-file $notes `

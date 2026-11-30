@@ -154,3 +154,7 @@ Office 文档转换：kkFileView 随附的 LibreOffice Portable。
 许可与声明位于 LibreOfficePortable/App/libreoffice/LICENSE.html 与 NOTICE。
 "@
 Set-Content -LiteralPath (Join-Path $destinationRoot "THIRD-PARTY-NOTICES.txt") -Value $notice -Encoding utf8
+$viewerPython=Join-Path $PSScriptRoot '..\..\.runtime\.venv\Scripts\python.exe'
+if(-not(Test-Path -LiteralPath $viewerPython)){$viewerPython=(Get-Command python.exe -ErrorAction Stop).Source}
+& $viewerPython (Join-Path $PSScriptRoot 'trim-viewer-platforms.py') (Join-Path $destinationRoot 'kkFileView.jar') --javac (Join-Path $jdkHome 'bin\javac.exe') --work-dir (Join-Path $cacheRoot 'viewer-patch')
+if($LASTEXITCODE -ne 0){throw 'Windows 预览引擎平台精简及进程隔离补丁失败。'}
