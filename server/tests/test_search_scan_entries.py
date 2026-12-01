@@ -105,3 +105,45 @@ def test_scan_requires_action_and_rechecks_allowed_paths(client, tmp_path, monke
     assert client.post("/api/scan/run", json={"paths": [str(tmp_path)]}).status_code == 403
     assert client.post("/api/scan/commit", json={"items": [{"kind": "script", "name": "outside", "path": str(outside)}]}).status_code == 403
     assert client.get("/api/search/", params={"q": "outside"}).json()["scripts"] == []
+
+
+def test_scan_indexes_all_modules_without_reading_source_contents(client, tmp_path, monkeypatch):
+    from pathlib import Path
+    from backend import local_capabilities
+
+    originals = {
+        "gbk.sql": "-- 中文脚本\nSELECT 1;".encode("gbk"),
+        "utf16.ps1": "Write-Output '中文'".encode("utf-16"),
+        "large.sh": b"# large script\n" + b"x" * (512 * 1024 + 1),
+        "notes.md": b"# document",
+        "package.zip": b"x" * (512 * 1024 + 1),
+    }
+    for name, data in originals.items():
+        (tmp_path / name).write_bytes(data)
+    monkeypatch.setattr(local_capabilities, "settings", Settings.from_env({
+        "DBA_LOCAL_CAPABILITIES": "true", "DBA_ALLOWED_ROOTS": str(tmp_path),
+        "DBA_ALLOWED_LOCAL_ACTIONS": "scan",
+    }))
+    items = client.post("/api/scan/run", json={"paths": [str(tmp_path)]}).json()["items"]
+    source_paths = {tmp_path / name for name in originals}
+    original_open = Path.open
+
+    def guarded_open(path, *args, **kwargs):
+        assert path not in source_paths, "Index import must not read source contents"
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as guard:
+        guard.setattr(Path, "open", guarded_open)
+        result = client.post("/api/scan/commit", json={"items": items})
+    assert result.status_code == 200, result.text
+    assert result.json()["imported"] == {"script": 3, "article": 1, "resource": 1, "skipped": 0}
+    for module in ("scripts", "articles", "resources"):
+        for summary in client.get(f"/api/{module}/").json()["items"]:
+            row = client.get(f"/api/{module}/{summary['id']}").json()
+            assert row["path" if module == "resources" else "file_path"]
+            if module != "resources":
+                assert row["content"] == ""
+    repeated = client.post("/api/scan/commit", json={"items": items})
+    assert repeated.json()["imported"]["skipped"] == 5
+    for name, data in originals.items():
+        assert (tmp_path / name).read_bytes() == data

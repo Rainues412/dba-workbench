@@ -380,10 +380,41 @@ describe("library classification and read-only preview", () => {
     expect(frame).toHaveAttribute("sandbox", expect.stringContaining("allow-scripts"));
     expect(within(preview).getByRole("region", { name: "原文件预览" })).toHaveAttribute("title", "layout.pdf");
     expect(within(preview).queryByRole("heading", { name: "原文件预览" })).not.toBeInTheDocument();
-    expect(reads).not.toContain(`${config.path}16/file-preview`);
+    if (config.key === "articles") expect(reads).not.toContain(`${config.path}16/file-preview`);
+    else expect(reads).toContain(`${config.path}16/file-preview`);
     expect(within(preview).queryByText("知识库摘要")).not.toBeInTheDocument();
     if (config.key === "scripts") expect(within(preview).getByText("保留的脚本说明")).toBeInTheDocument();
     if (config.key === "articles") expect(within(preview).queryByRole("region", { name: "正文预览" })).not.toBeInTheDocument();
+  });
+
+  it("reads and copies the current linked script instead of the stored snapshot even when the viewer works", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const row = { id: 21, revision: 1, title: "源文件脚本", content: "旧的入库正文", file_path: "D:/scripts/live.sql" };
+    let current = "SELECT '最新中文';";
+    let missing = false;
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      if (path.endsWith("facets")) return Response.json({ total: 1, items: [] });
+      if (path.endsWith("visual-preview")) return Response.json({ filename: "live.sql", viewer: "kkFileView", viewer_url: "/live.sql" });
+      if (path.endsWith("file-preview")) return missing ? Response.json({ detail: "文件不存在" }, { status: 404 }) : Response.json({ filename: "live.sql", content: current, truncated: false });
+      if (path === "/api/scripts/21") return Response.json(row);
+      return list([row]);
+    }));
+    show(scriptsConfig);
+    fireEvent.click(await screen.findByRole("button", { name: "预览：源文件脚本" }));
+    const preview = screen.getByRole("complementary", { name: "记录预览" });
+    await within(preview).findByText(current);
+    expect(within(preview).queryByText(row.content)).not.toBeInTheDocument();
+    fireEvent.click(within(preview).getByRole("button", { name: "复制正文" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(current));
+    current = "SELECT '源文件已修改';";
+    fireEvent.click(within(preview).getByRole("button", { name: "重新读取" }));
+    await within(preview).findByText(current);
+    missing = true;
+    fireEvent.click(within(preview).getByRole("button", { name: "重新读取" }));
+    await within(preview).findByText("关联文件预览失败：文件不存在");
+    expect(within(preview).getByRole("button", { name: "复制正文" })).toBeDisabled();
+    expect(within(preview).queryByText(row.content)).not.toBeInTheDocument();
   });
 
   it("shows file permission failures and retries without disabling file shortcuts", async () => {
@@ -439,6 +470,7 @@ describe("library classification and read-only preview", () => {
       requests.push({ path, init });
       if (path.endsWith("facets")) return Response.json({ total: 1, items: [] });
       if (path === `${config.path}7`) return Response.json({ ...row, content: "完整正文，不能被摘要覆盖", notes: "完整资源说明" });
+      if (path.endsWith("file-preview")) return Response.json({ filename: "record.sql", content: "完整正文，不能被摘要覆盖", truncated: false });
       if (path === "/api/launcher/path") return Response.json({ ok: true });
       return list([row]);
     }));
@@ -448,7 +480,7 @@ describe("library classification and read-only preview", () => {
     fireEvent.click(previewButton);
     const preview = screen.getByRole("complementary", { name: "记录预览" });
     await waitFor(() => expect(within(preview).getByRole("button", { name: "编辑" })).toBeEnabled());
-    if (config.key === "scripts") expect(within(preview).getByText("完整正文，不能被摘要覆盖")).toBeInTheDocument();
+    if (config.key === "scripts") await within(preview).findByText("完整正文，不能被摘要覆盖");
     else expect(within(preview).queryByText("完整正文，不能被摘要覆盖")).not.toBeInTheDocument();
     expect(preview.querySelector("form")).toBeNull();
     expect(requests.some(({ path, init }) => init?.method && path !== "/api/scripts/7/view")).toBe(false);

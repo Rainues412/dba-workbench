@@ -557,3 +557,109 @@ fn native_reads_python_crypto_fixture_when_requested() {
     assert_eq!(&*credential, &*key);
     windows::delete_credential(&db, 1).unwrap();
 }
+
+#[test]
+fn native_scan_indexes_sources_and_previews_without_persisting_contents() {
+    let mut f = Fixture::new();
+    let source = f.home.join("allowed");
+    fs::create_dir_all(&source).unwrap();
+    let text = "-- 中文脚本\nSELECT 1;";
+    let (gbk, _, _) = encoding_rs::GBK.encode(text);
+    let mut utf16 = vec![0xff, 0xfe];
+    for unit in text.encode_utf16() {
+        utf16.extend_from_slice(&unit.to_le_bytes());
+    }
+    let files = vec![
+        ("gbk.sql", gbk.into_owned()),
+        ("utf16.ps1", utf16),
+        ("large.sh", vec![b'x'; 512 * 1024 + 1]),
+        ("notes.md", b"# document".to_vec()),
+        ("package.zip", vec![0xff; 512 * 1024 + 1]),
+    ];
+    for (name, bytes) in &files {
+        fs::write(source.join(name), bytes).unwrap();
+    }
+    fs::write(
+        f.home.join("local-capabilities.json"),
+        serde_json::to_vec(&json!({
+            "allowed_roots": [source], "allowed_actions": ["open", "scan"]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let scan = f
+        .call("POST", "/api/scan/run", json!({"paths": [source]}), "")
+        .unwrap();
+    assert_eq!(scan["proposed"], 5);
+    let imported = f
+        .call(
+            "POST",
+            "/api/scan/commit",
+            json!({"items": scan["items"]}),
+            "",
+        )
+        .unwrap();
+    assert_eq!(
+        imported["imported"],
+        json!({"script":3,"article":1,"resource":1,"skipped":0})
+    );
+    let conn = Connection::open(&f.state.db).unwrap();
+    let contents: i64 = conn.query_row("SELECT (SELECT COUNT(*) FROM scripts WHERE content != '') + (SELECT COUNT(*) FROM articles WHERE content != '')", [], |r| r.get(0)).unwrap();
+    assert_eq!(contents, 0);
+    let resource_path: String = conn
+        .query_row("SELECT path FROM resources", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(PathBuf::from(resource_path), source.join("package.zip"));
+    for name in ["gbk", "utf16", "large"] {
+        let id: i64 = conn
+            .query_row("SELECT id FROM scripts WHERE title=?1", [name], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let preview = f
+            .call(
+                "GET",
+                &format!("/api/scripts/{id}/file-preview"),
+                Value::Null,
+                "",
+            )
+            .unwrap();
+        if name == "large" {
+            assert_eq!(preview["truncated"], true);
+            assert_eq!(preview["content"].as_str().unwrap().len(), 512 * 1024);
+        } else {
+            assert_eq!(preview["content"], text);
+            assert_eq!(preview["truncated"], false);
+        }
+        let content: String = conn
+            .query_row("SELECT content FROM scripts WHERE id=?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(content.is_empty());
+    }
+    // Reimport must preserve user edits to an existing indexed record.
+    conn.execute(
+        "UPDATE scripts SET content='manual edit' WHERE title='gbk'",
+        [],
+    )
+    .unwrap();
+    let repeated = f
+        .call(
+            "POST",
+            "/api/scan/commit",
+            json!({"items": scan["items"]}),
+            "",
+        )
+        .unwrap();
+    assert_eq!(repeated["imported"]["skipped"], 5);
+    let content: String = conn
+        .query_row("SELECT content FROM scripts WHERE title='gbk'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(content, "manual edit");
+    for (name, bytes) in &files {
+        assert_eq!(fs::read(source.join(name)).unwrap(), *bytes);
+    }
+}

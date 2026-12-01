@@ -163,7 +163,7 @@ export function LibraryPreview({ config, id, open = true, editorOpen, onClose, o
     retry: false,
     gcTime: 0,
   });
-  const needsFile = Boolean(config.key === "scripts" && row && !savedContent.trim() && linkedPath.trim() && visual.isError);
+  const needsFile = config.key === "scripts" && hasLinkedFile;
   const file = useQuery({
     queryKey: [config.key, "file-preview", id, linkedPath],
     queryFn: ({ signal }) => api<{ filename: string; content: string; truncated: boolean }>(`${config.path}${id}/file-preview`, { signal }),

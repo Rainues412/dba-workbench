@@ -40,7 +40,7 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
   const rules = <>
     <p>{module === "articles" ? "支持 Markdown、PDF、Word、Excel、PowerPoint、TXT 和 HTML 文档。" : module === "scripts" ? "支持 SQL、Shell、Python、PowerShell、BAT 和 CMD 脚本。" : "支持 EXE、MSI、BIN、ZIP、7Z、RAR、ISO、TAR、GZ、RPM、DEB、DMG 和 APK 文件。"}</p>
     <p>{module === "articles" ? "根据目录识别数据库与分类。" : "根据文件与目录生成导入记录。"}重复记录会跳过，已有内容保持不变。</p>
-    <p>只在点击“导入所选”后写入，源文件保持不变。</p>
+    <p>只在点击“导入所选”后建立索引，不复制文件内容，源文件保持不变。</p>
   </>;
 
   let scanSummary = "";

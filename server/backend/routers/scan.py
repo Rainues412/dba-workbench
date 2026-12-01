@@ -5,7 +5,6 @@ new entries for resources (installers) / articles (docs) / scripts.
 Existing entries are matched by absolute path and never duplicated.
 Files are NEVER moved or modified - only indexed.
 """
-import logging
 import json
 import os
 import re
@@ -21,7 +20,6 @@ from backend.local_capabilities import (
     resolve_allowed_path,
 )
 
-logger = logging.getLogger(__name__)
 router = APIRouter()
 _RULES = json.loads((Path(__file__).resolve().parents[1] / "scan_rules.json").read_text(encoding="utf-8"))
 
@@ -31,7 +29,6 @@ DOC_EXTS = set(_RULES["DOC_EXTS"])
 SCRIPT_EXTS = set(_RULES["SCRIPT_EXTS"])
 SKIP_DIRS = set(_RULES["SKIP_DIRS"])
 MAX_DEPTH = 6
-MAX_SCRIPT_READ = 512 * 1024  # 512KB limit for inline script content
 
 # Database type mapping
 DB_MAP = dict(_RULES["DB_MAP"])
@@ -275,17 +272,10 @@ def commit_scan(req: CommitRequest):
                 )
                 counts["article"] += 1
             elif it.kind == "script":
-                # 仅读取小型文本脚本内容
-                content = ""
-                try:
-                    p = path
-                    if p.suffix.lower() in (".sh", ".py", ".ps1", ".bat", ".cmd", ".sql") and p.stat().st_size < MAX_SCRIPT_READ:
-                        content = p.read_text(encoding="utf-8", errors="replace")
-                except OSError as e:
-                    logger.warning("Failed to read an allowed script: %s", e)
+                # Directory import only indexes the source file.
                 conn.execute(
                     "INSERT INTO scripts (title, description, db_type, content, file_path) VALUES (?, ?, ?, ?, ?)",
-                    (it.name, "扫描入库", it.db_type, content, normalized_path),
+                    (it.name, "扫描入库", it.db_type, "", normalized_path),
                 )
                 counts["script"] += 1
 

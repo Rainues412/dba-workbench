@@ -1055,10 +1055,8 @@ pub fn request(
                         conn.execute("INSERT INTO articles(title,summary,content,category,file_path,wb_db,tags) VALUES(?1,'','',?2,?3,?4,?5)",params![name,item["category"].as_str().unwrap_or("学习笔记"),path,db,tags])?;
                     }
                     "script" => {
-                        let bytes = backups::read_bounded(Path::new(path.as_ref()), 512 * 1024)
-                            .unwrap_or_default();
-                        let content = String::from_utf8_lossy(&bytes);
-                        conn.execute("INSERT INTO scripts(title,description,db_type,content,file_path) VALUES(?1,'扫描入库',?2,?3,?4)",params![name,db,content,path])?;
+                        // Directory import indexes the source file without copying its contents.
+                        conn.execute("INSERT INTO scripts(title,description,db_type,content,file_path) VALUES(?1,'扫描入库',?2,'',?3)",params![name,db,path])?;
                     }
                     _ => return Err(crypto::error("Invalid import kind")),
                 }
