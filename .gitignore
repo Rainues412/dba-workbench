@@ -33,3 +33,6 @@ server/.vault_recovery_public.pem
 /server/vault-backups/
 /server/vault-backup-keys/
 /backups/
+
+server/*.before-notification-recheck.db
+server/*.before-notification-recheck.db-*

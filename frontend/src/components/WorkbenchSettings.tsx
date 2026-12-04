@@ -37,7 +37,6 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
   const [section, setSection] = useState<Section>("appearance");
   const [query, setQuery] = useState("");
   const [savedAt, setSavedAt] = useState(0);
-  const [notificationFooter, setNotificationFooter] = useState<HTMLDivElement | null>(null);
   const [error, setError] = useState("");
   const [autoBusy, setAutoBusy] = useState(false);
   const [changing, setChanging] = useState(false);
@@ -201,7 +200,7 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
             </section>}
           </>}
         </>}
-        {active === "notifications" && <><h3>通知</h3><NotificationSettings actionsTarget={notificationFooter} /></>}
+        {active === "notifications" && <><h3>通知</h3><NotificationSettings /></>}
         {active === "security" && <><h3>密码库安全</h3>{desktop && <>
           <label className="preference-row"><span><strong>在这台电脑上自动解锁</strong><small>使用此 Windows 账户的人可自动访问保险箱。</small>
             {!unlocked && !auto.data?.enabled && <small>请先使用主密码解锁，再开启此选项。</small>}
@@ -235,7 +234,7 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
         </>}
       </section>
     </div>
-    <footer>{active === "notifications" ? <div className="notification-footer-actions" ref={setNotificationFooter} /> : <><span role="status">{savedAt ? <><Check />已保存</> : null}</span>{error && <span role="alert">{error}</span>}</>}<button type="button" className="button" onClick={onClose}>完成</button></footer>
+    <footer><span role="status">{savedAt ? <><Check />已保存</> : null}</span>{error && <span role="alert">{error}</span>}<button type="button" className="button" onClick={onClose}>完成</button></footer>
   </AppDialog>;
 }
 

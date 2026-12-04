@@ -217,10 +217,6 @@
 .notification-credentials label { display:grid; gap:5px; min-width:0; color:var(--muted); font-size:12px; }
 .notification-credentials input:not([type=checkbox]) { width:100%; min-width:0; height:34px; min-height:34px; padding:0 10px; box-sizing:border-box; color:var(--text-strong); font-size:12px; }
 .notification-credentials .notification-clear { display:flex; align-items:center; grid-column:1/-1; }
-.notification-footer-actions { display:flex; gap:8px; align-items:center; min-width:0; flex:1; }
-.notification-footer-actions .notification-reload { margin-left:0; }
-.notification-footer-actions .notification-save { margin-left:auto; }
-.notification-footer-actions .notification-save-status { color:var(--success); font-size:12px; }
 .notification-feedback { overflow-wrap:anywhere; font-size:12px; }
 .notification-history { border-top:1px solid var(--border); padding-top:14px; font-size:12px; }
 .notification-history summary { cursor:pointer; }
@@ -231,3 +227,7 @@
 .notification-history span { color:var(--muted); }
 .notification-history small { color:var(--danger); overflow-wrap:anywhere; }
 @container notifications (max-width:420px) { .notification-credentials { grid-template-columns:minmax(0,1fr); } }
+
+.notification-config-actions { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-top:12px; }
+.notification-config-actions .notification-save-status { color:var(--success); font-size:12px; }
+.notification-config-actions .button { min-height:30px; padding:0 10px; font-size:12px; }

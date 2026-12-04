@@ -39,6 +39,25 @@ def test_notification_validation_and_csrf(client):
     assert save(client, {"notify_time": "10:15"}).json()["notify_time"] == "10:15"
 
 
+def test_time_change_enqueues_immediate_reminders_without_repeating_sent_jobs(client, isolated_app):
+    _, path = isolated_app
+    save(client, {"windows_enabled": True})
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO tasks(title,due_date,status) VALUES('today',date('now','localtime'),'待处理')")
+        conn.execute("INSERT INTO tasks(title,due_date,status) VALUES('tomorrow',date('now','localtime','+1 day'),'待处理')")
+        conn.execute("INSERT INTO tasks(title,due_date,status) VALUES('overdue',date('now','localtime','-2 days'),'待处理')")
+        conn.execute("INSERT INTO tasks(title,due_date,status) VALUES('completed',date('now','localtime'),'已完成')")
+        conn.execute("INSERT INTO tasks(title,due_date,status) VALUES('future',date('now','localtime','+2 days'),'待处理')")
+    assert save(client, {"notify_time": "23:59"}, 2).status_code == 200
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT count(*) FROM notification_deliveries WHERE immediate=1").fetchone()[0] == 3
+        conn.execute("UPDATE notification_deliveries SET state='sent'")
+    assert save(client, {"notify_time": "23:58"}, 3).status_code == 200
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT count(*) FROM notification_deliveries").fetchone()[0] == 3
+        assert conn.execute("SELECT count(*) FROM notification_deliveries WHERE state='sent'").fetchone()[0] == 3
+
+
 def test_notification_upgrade_keeps_existing_tasks_and_rollback_database(tmp_path, monkeypatch):
     import backend.migrations as migrations
     path = tmp_path / "old-workspace.db"
@@ -91,3 +110,27 @@ def test_task_completion_and_reschedule_cancel_queued_deliveries(client, isolate
     assert client.put(f"/api/tasks/{task['id']}", json={"status": "已完成"}, headers={"If-Match": str(updated["revision"])}).status_code == 200
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM notification_deliveries WHERE state!='skipped'").fetchone()[0] == 0
+
+
+def test_time_recheck_upgrade_preserves_saved_settings_and_schema18_backup(tmp_path, monkeypatch):
+    import backend.migrations as migrations
+    path = tmp_path / "configured-workspace.db"
+    files = migrations._migration_files()
+    with monkeypatch.context() as patch:
+        patch.setattr(migrations, "_migration_files", lambda: files[:18])
+        migrations.migrate(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO users(username,password_hash) VALUES('local-owner','!')")
+        conn.execute("INSERT INTO tasks(title,due_date,description) VALUES('保留任务','2026-12-04','原有说明')")
+        conn.execute("UPDATE notification_settings SET windows_enabled=1,notify_time='10:15',revision=4")
+        conn.execute("INSERT INTO notification_deliveries(task_id,reminder_version,reminder_date,channel,state) VALUES(1,1,'2026-12-04','windows','sent')")
+    migrations.migrate(path)
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT windows_enabled,notify_time,revision FROM notification_settings").fetchone() == (1, "10:15", 4)
+        assert conn.execute("SELECT title,description FROM tasks").fetchone() == ("保留任务", "原有说明")
+        assert conn.execute("SELECT state,immediate FROM notification_deliveries").fetchone() == ("sent", 0)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    with sqlite3.connect(path.with_name("configured-workspace.before-notification-recheck.db")) as backup:
+        assert backup.execute("PRAGMA user_version").fetchone()[0] == 18
+        assert backup.execute("SELECT notify_time,revision FROM notification_settings").fetchone() == ("10:15", 4)
+        assert "immediate" not in [row[1] for row in backup.execute("PRAGMA table_info(notification_deliveries)")]

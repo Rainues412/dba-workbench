@@ -171,7 +171,7 @@ pub(crate) fn tick(
             conn.execute("INSERT OR IGNORE INTO notification_deliveries(task_id,reminder_version,reminder_date,channel) SELECT id,notification_version,date(?2,'unixepoch','localtime'),?1 FROM tasks WHERE status!='已完成' AND date(due_date)<=date(?2,'unixepoch','localtime','+1 day') AND strftime('%H:%M',?2,'unixepoch','localtime')>=?3",params![channel,now,s.notify_time])?;
         }
     }
-    let jobs=desktop_db::query_rows(conn,"SELECT id FROM notification_deliveries WHERE (state='pending' OR (state='failed' AND attempts<3 AND next_attempt<=?1)) AND ((channel='windows' AND ?2) OR (channel='dingtalk' AND ?3)) AND (task_id IS NULL OR strftime('%H:%M',?1,'unixepoch','localtime')>=?4) ORDER BY id LIMIT 20",params![now,s.windows_enabled,s.dingtalk_enabled,s.notify_time])?;
+    let jobs=desktop_db::query_rows(conn,"SELECT id FROM notification_deliveries WHERE (state='pending' OR (state='failed' AND attempts<3 AND next_attempt<=?1)) AND ((channel='windows' AND ?2) OR (channel='dingtalk' AND ?3)) AND (task_id IS NULL OR immediate=1 OR strftime('%H:%M',?1,'unixepoch','localtime')>=?4) ORDER BY id LIMIT 20",params![now,s.windows_enabled,s.dingtalk_enabled,s.notify_time])?;
     for job in jobs {
         let current = now + started.elapsed().as_secs() as i64;
         conn.execute(
@@ -195,7 +195,7 @@ pub(crate) fn tick(
             conn.execute("UPDATE notification_deliveries SET state='skipped',error='',updated_at=CURRENT_TIMESTAMP WHERE id=?1",[id])?;
             continue;
         }
-        if !item["task_id"].is_null() && item["time_ready"] != 1 {
+        if !item["task_id"].is_null() && item["immediate"] != 1 && item["time_ready"] != 1 {
             continue;
         }
         if conn.execute("UPDATE notification_deliveries SET state='sending',attempts=attempts+1,claimed_at=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND (state='pending' OR (state='failed' AND attempts<3 AND next_attempt<=?2))",params![id,current])?!=1 {continue;}
@@ -724,54 +724,17 @@ mod tests {
         assert_eq!(count, 1);
     }
     #[test]
-    fn notification_custom_time_defers_pending_retries_and_does_not_resend_today() {
-        let db = Db::new();
-        let c = db.conn();
-        setting(&c);
-        task(&c, Some("2026-12-04"), "待处理");
-        tick(&c, at(&c, "2026-12-04 09:30:00"), |_, _, _, _| {
-            Err("模拟断网".into())
-        })
-        .unwrap();
-        call(
-            &c,
-            "PUT",
-            "/api/notifications/settings",
-            json!({"notify_time":"14:45"}),
-            Some(1),
-        )
-        .unwrap();
-        tick(&c, at(&c, "2026-12-04 12:00:00"), |_, _, _, _| {
-            panic!("before custom time")
-        })
-        .unwrap();
-        let mut count = 0;
-        tick(&c, at(&c, "2026-12-04 14:45:00"), |_, _, _, _| {
-            count += 1;
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(count, 2);
-        call(
-            &c,
-            "PUT",
-            "/api/notifications/settings",
-            json!({"notify_time":"08:00"}),
-            Some(2),
-        )
-        .unwrap();
-        tick(&c, at(&c, "2026-12-04 15:00:00"), |_, _, _, _| {
-            panic!("already sent today")
-        })
-        .unwrap();
-        assert!(call(
-            &c,
-            "PUT",
-            "/api/notifications/settings",
-            json!({"notify_time":"25:00"}),
-            Some(3)
-        )
-        .is_err());
+    fn notification_time_change_immediately_rechecks_and_deduplicates() {
+        let db=Db::new();let c=db.conn();setting(&c);
+        let today:String=c.query_row("SELECT date('now','localtime')",[],|r|r.get(0)).unwrap();
+        task(&c,Some(&today),"待处理");
+        task(&c,Some(&today),"已完成");
+        task(&c,Some("2099-12-01"),"待处理");
+        call(&c,"PUT","/api/notifications/settings",json!({"notify_time":"23:59"}),Some(1)).unwrap();
+        let mut count=0;tick(&c,Utc::now().timestamp(),|_,_,_,_|{count+=1;Ok(())}).unwrap();assert_eq!(count,2);
+        call(&c,"PUT","/api/notifications/settings",json!({"notify_time":"23:58"}),Some(2)).unwrap();
+        tick(&c,Utc::now().timestamp(),|_,_,_,_|panic!("already sent today")).unwrap();
+        assert!(call(&c,"PUT","/api/notifications/settings",json!({"notify_time":"25:00"}),Some(3)).is_err());
     }
     #[test]
     fn notification_dingtalk_protocol_caches_token_and_rejects_partial_failure() {

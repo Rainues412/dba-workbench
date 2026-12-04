@@ -137,12 +137,12 @@ pub fn migrate(path: &Path) -> Result<()> {
         if applied.contains(&version) {
             continue;
         }
-        if matches!(version, 17 | 18)
+        if matches!(version, 17 | 18 | 19)
             && conn.query_row("SELECT EXISTS(SELECT 1 FROM users)", [], |row| {
                 row.get::<_, bool>(0)
             })?
         {
-            backup_before_upgrade(&conn, path, if version == 17 {"before-local-profiles"} else {"before-task-notifications"})?;
+            backup_before_upgrade(&conn, path, if version == 17 {"before-local-profiles"} else if version == 18 {"before-task-notifications"} else {"before-notification-recheck"})?;
         }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Recheck inside the write lock: a second host may have upgraded the DB.
