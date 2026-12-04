@@ -7,11 +7,12 @@ import { WorkbenchSettings } from "../components/WorkbenchSettings";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 type HistoryRow = { id: number; channel: string; title: string; state: string; attempts: number; draft_test: number; error: string; updated_at?: string };
-function harness(options: { failSave?: boolean; available?: boolean; enabled?: boolean; empty?: boolean; secret?: boolean; conflictSave?: boolean; testState?: "pending" | "sent" | "failed"; rows?: HistoryRow[] } = {}) {
+function harness(options: { failSave?: boolean; available?: boolean; enabled?: boolean; empty?: boolean; secret?: boolean; conflictSave?: boolean; testState?: "pending" | "sent" | "failed"; rows?: HistoryRow[]; failLookup?: boolean } = {}) {
   let settings = { windows_enabled: false, dingtalk_enabled: options.enabled ?? false, notify_time: "09:30", client_id: options.empty ? "" : "test-client", robot_code: options.empty ? "" : "test-robot", user_id: options.empty ? "" : "self-user", secret_set: options.secret ?? false, revision: 1, worker_available: options.available ?? true };
   const rows: HistoryRow[] = options.rows ?? [];
   let conflictSave = options.conflictSave;
   let nextId = 7;
+  const recipients = new Map<number, string>();
   const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/notifications/settings") {
       if (init?.method === "PUT") {
@@ -21,8 +22,8 @@ function harness(options: { failSave?: boolean; available?: boolean; enabled?: b
           return Response.json({ detail: "配置已更新" }, { status: 409 });
         }
         if (options.failSave) return Response.json({ detail: "模拟保存失败" }, { status: 503 });
-        const { client_secret, test_delivery_id: _test, ...changes } = JSON.parse(String(init.body));
-        settings = { ...settings, ...changes, secret_set: Boolean(client_secret) || settings.secret_set, revision: settings.revision + 1 };
+        const { client_secret, test_delivery_id, ...changes } = JSON.parse(String(init.body));
+        settings = { ...settings, ...changes, user_id: recipients.get(test_delivery_id) ?? settings.user_id, secret_set: Boolean(client_secret) || settings.secret_set, revision: settings.revision + 1 };
       }
       return Response.json(settings);
     }
@@ -33,9 +34,17 @@ function harness(options: { failSave?: boolean; available?: boolean; enabled?: b
       return Response.json({ id: row.id, state: row.state });
     }
     if (path.startsWith("/api/notifications/deliveries/")) return Response.json(rows.find((row) => row.id === Number(path.split("/").at(-1))));
+    if (path === "/api/notifications/bind-test") {
+      if (options.failLookup) return Response.json({ detail: "查询接收人失败，请核对 qyapi_get_member_by_mobile 权限及通讯录授权范围" }, { status: 422 });
+      const id = nextId++;
+      recipients.set(id, "resolved-recipient");
+      rows.push({ id, channel: "dingtalk", title: "通知测试", state: options.testState ?? "pending", attempts: options.testState === "failed" ? 3 : 0, draft_test: 1, error: "" });
+      return Response.json({ id, state: "pending" });
+    }
     if (path === "/api/notifications/test") {
       const { channel, configuration } = JSON.parse(String(init?.body));
       const id = nextId++;
+      if (configuration) recipients.set(id, configuration.user_id);
       rows.push({ id, channel, title: "通知测试", state: options.testState ?? "pending", attempts: options.testState === "failed" ? 3 : 0, draft_test: configuration ? 1 : 0, error: options.testState === "failed" ? "模拟钉钉拒绝" : "" });
       return Response.json({ id, state: "pending" });
     }
@@ -61,11 +70,11 @@ it("keeps all DingTalk fields locked until the switch is turned on, including fi
   const fetcher = harness({ empty: true });
   expect(await screen.findByLabelText("每天提醒时间")).toHaveValue("09:30");
   expect(screen.getByText(/截止前一天、当天及逾期每天提醒/)).toBeInTheDocument();
-  for (const label of ["Client ID", "Client Secret", "RobotCode", "接收人 UserID"]) expect(screen.getByLabelText(label)).toBeDisabled();
+  for (const label of ["Client ID", "Client Secret", "RobotCode", "接收手机号"]) expect(screen.getByLabelText(label)).toBeDisabled();
   expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
   fireEvent.click(screen.getByRole("switch", { name: "钉钉单聊通知" }));
   expect(screen.getByRole("switch", { name: "钉钉单聊通知" })).toBeChecked();
-  for (const label of ["Client ID", "Client Secret", "RobotCode", "接收人 UserID"]) expect(screen.getByLabelText(label)).toBeEnabled();
+  for (const label of ["Client ID", "Client Secret", "RobotCode", "接收手机号"]) expect(screen.getByLabelText(label)).toBeEnabled();
   expect(puts(fetcher)).toHaveLength(0);
   expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeDisabled();
 });
@@ -94,9 +103,9 @@ it("does not unlock Save while a test is merely queued", async () => {
 });
 it("invalidates a successful test whenever a DingTalk field changes, even when changed back", async () => {
   harness({ testState: "sent" }); await fillDing(); await passDingTest();
-  fireEvent.change(screen.getByLabelText("接收人 UserID"), { target: { value: "another-user" } });
+  fireEvent.change(screen.getByLabelText("接收手机号"), { target: { value: "another-user" } });
   expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("接收人 UserID"), { target: { value: "self-user" } });
+  fireEvent.change(screen.getByLabelText("接收手机号"), { target: { value: "self-user" } });
   expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
 });
 it("retains inputs after a failed DingTalk test and allows another test without saving", async () => {
@@ -176,7 +185,7 @@ it("keeps tests disabled when the native worker is unavailable", async () => {
 it("directly disables every input and rejects edits while DingTalk is off", async () => {
   harness();
   const clientId = await screen.findByLabelText("Client ID");
-  for (const label of ["Client ID", "Client Secret", "RobotCode", "接收人 UserID"]) {
+  for (const label of ["Client ID", "Client Secret", "RobotCode", "接收手机号"]) {
     expect((screen.getByLabelText(label) as HTMLInputElement).disabled).toBe(true);
   }
   expect(clientId.closest("fieldset")).toHaveAttribute("inert");
@@ -220,4 +229,35 @@ it("keeps records with missing timestamps readable and only shows errors for fai
   expect(within(list).getByText("已取消")).toBeInTheDocument();
   expect(within(list).queryByText("旧错误")).not.toBeInTheDocument();
   expect(list.querySelector("time")).toBeNull();
+});
+
+it("binds an initial recipient by phone, tests, and saves without exposing or requiring a manual UserID", async () => {
+  const fetcher = harness({ empty: true, testState: "sent" });
+  fireEvent.click(await screen.findByRole("switch", { name: "钉钉单聊通知" }));
+  for (const [label, value] of [["Client ID", "test-client"], ["Client Secret", "test-only-secret"], ["RobotCode", "test-robot"], ["接收手机号", "13800000000"]]) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+  expect(screen.queryByLabelText("接收人 UserID")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled());
+  expect(puts(fetcher)).toHaveLength(0);
+  const request = fetcher.mock.calls.find(([path]) => path === "/api/notifications/bind-test")!;
+  expect(JSON.parse(String(request[1]?.body))).toEqual({ client_id: "test-client", client_secret: "test-only-secret", robot_code: "test-robot", phone: "13800000000" });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() => expect(screen.getByLabelText("接收手机号")).toHaveValue(""));
+  expect(screen.getByLabelText("接收手机号")).toHaveAttribute("placeholder", "已绑定，输入新手机号更换");
+  const saved = JSON.parse(String(puts(fetcher)[0][1]?.body));
+  expect(saved).not.toHaveProperty("phone"); expect(saved).not.toHaveProperty("user_id");
+  fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([path]) => path === "/api/notifications/test")).toBe(true));
+  expect(fetcher.mock.calls.filter(([path]) => path === "/api/notifications/bind-test")).toHaveLength(1);
+});
+it("keeps the old binding and unsaved phone when a replacement lookup fails", async () => {
+  const fetcher = harness({ enabled: true, secret: true, failLookup: true });
+  fireEvent.change(await screen.findByLabelText("接收手机号"), { target: { value: "13800000000" } });
+  fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("qyapi_get_member_by_mobile");
+  expect(screen.getByLabelText("接收手机号")).toHaveValue("13800000000");
+  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
+  expect(puts(fetcher)).toHaveLength(0);
 });

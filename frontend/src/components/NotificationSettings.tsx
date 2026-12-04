@@ -7,12 +7,12 @@ type Settings = {
   windows_enabled: boolean; dingtalk_enabled: boolean; notify_time: string; client_id: string; robot_code: string;
   user_id: string; secret_set: boolean; revision: number; worker_available: boolean;
 };
-type Draft = Pick<Settings, "windows_enabled" | "dingtalk_enabled" | "notify_time" | "client_id" | "robot_code" | "user_id" | "revision"> & { client_secret: string };
+type Draft = Pick<Settings, "windows_enabled" | "dingtalk_enabled" | "notify_time" | "client_id" | "robot_code" | "revision"> & { client_secret: string; phone: string };
 type Delivery = { id: number; title: string; channel: "windows" | "dingtalk"; state: string; error: string; attempts: number; draft_test: number; updated_at: string };
 const root = "/api/notifications";
 function draftOf(s: Settings): Draft {
   return { windows_enabled: s.windows_enabled, dingtalk_enabled: s.dingtalk_enabled, notify_time: s.notify_time, client_id: s.client_id,
-    robot_code: s.robot_code, user_id: s.user_id, revision: s.revision, client_secret: "" };
+    robot_code: s.robot_code, phone: "", revision: s.revision, client_secret: "" };
 }
 function stateLabel(d: Delivery) {
   return d.state === "sent" ? d.channel === "windows" ? "已提交 Windows" : "钉钉已受理"
@@ -42,6 +42,7 @@ export function NotificationSettings() {
   const history = useQuery({ queryKey: ["notifications", "deliveries"], queryFn: ({ signal }) => api<Delivery[]>(`${root}/deliveries`, { signal }), refetchInterval: 4000 });
   const [draft, setDraft] = useState<Draft>();
   const [busy, setBusy] = useState(false);
+  const [lookupPending, setLookupPending] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -61,14 +62,16 @@ export function NotificationSettings() {
   if (settings.isError || !draft) return <p role="alert">无法读取通知设置。<button className="button" onClick={() => void settings.refetch()}>重试</button></p>;
   const current = draft;
   const credentialsDisabled = busy || !current.dingtalk_enabled;
-  const dirty = Boolean(settings.data && (current.client_id !== settings.data.client_id || current.robot_code !== settings.data.robot_code || current.user_id !== settings.data.user_id || current.client_secret));
+  const dirty = Boolean(settings.data && (current.client_id !== settings.data.client_id || current.robot_code !== settings.data.robot_code || current.phone || current.client_secret));
   const dirtyDing = dirty || current.dingtalk_enabled !== settings.data?.dingtalk_enabled;
   const test = testStatus.data;
   const dingPassed = dingTestId !== undefined && dingStatus.data?.state === "sent";
   const dingPending = dingTestId !== undefined && !dingStatus.isError && (!dingStatus.data || ["pending", "sending"].includes(dingStatus.data.state));
-  const completeDing = Boolean(current.client_id.trim() && current.robot_code.trim() && current.user_id.trim() && (current.client_secret || (settings.data?.secret_set && current.client_id.trim() === settings.data.client_id)));
+  const binding = Boolean(current.phone.trim()) || !settings.data?.user_id || current.client_id.trim() !== settings.data?.client_id;
+  const recipientReady = binding ? /^\+?[0-9]{7,20}$/.test(current.phone.trim()) : current.client_id.trim() === settings.data?.client_id;
+  const completeDing = Boolean(current.client_id.trim() && current.robot_code.trim() && recipientReady && (current.client_secret || (settings.data?.secret_set && current.client_id.trim() === settings.data.client_id)));
   function change<K extends keyof Draft>(key: K, value: Draft[K]) {
-    const credential = ["client_id", "client_secret", "robot_code", "user_id"].includes(key);
+    const credential = ["client_id", "client_secret", "robot_code", "phone"].includes(key);
     if (credential && credentialsDisabled) return;
     setDraft({ ...current, [key]: value }); setSaved(false);
     if (credential) setDingTestId(undefined);
@@ -87,8 +90,8 @@ export function NotificationSettings() {
     event.preventDefault(); if (inFlight.current || !current.dingtalk_enabled || !dingPassed || !dirtyDing) return;
     inFlight.current = true; setBusy(true); setError(""); setSaved(false);
     try {
-      const { revision, client_id, client_secret, robot_code, user_id } = current;
-      const changes = { dingtalk_enabled: true, client_id, client_secret, robot_code, user_id, test_delivery_id: dingTestId };
+      const { revision, client_id, client_secret, robot_code } = current;
+      const changes = { dingtalk_enabled: true, client_id, client_secret, robot_code, test_delivery_id: dingTestId };
       const next = await api<Settings>(`${root}/settings`, { method: "PUT", revision, body: jsonBody(changes) });
       client.setQueryData(["notifications", "settings"], next); setDraft(draftOf(next)); setDingTestId(undefined); setSaved(true);
     } catch (cause) {
@@ -102,12 +105,16 @@ export function NotificationSettings() {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(""); setTestId(undefined);
     try {
-      const configuration = channel === "dingtalk" && !retryId ? { client_id: current.client_id, client_secret: current.client_secret, robot_code: current.robot_code, user_id: current.user_id } : undefined;
+      const configuration = channel === "dingtalk" && !retryId ? { client_id: current.client_id, client_secret: current.client_secret, robot_code: current.robot_code, user_id: settings.data!.user_id } : undefined;
       if (configuration) setDingTestId(undefined);
-      const next = await api<{ id: number }>(retryId ? `${root}/deliveries/${retryId}/retry` : `${root}/test`, { method: "POST", body: jsonBody({ channel, ...(configuration ? { configuration } : {}) }) });
+      const bind = configuration && binding;
+      if (bind) setLookupPending(true);
+      const url = retryId ? `${root}/deliveries/${retryId}/retry` : bind ? `${root}/bind-test` : `${root}/test`;
+      const payload = bind ? { client_id: current.client_id, client_secret: current.client_secret, robot_code: current.robot_code, phone: current.phone.trim() } : { channel, ...(configuration ? { configuration } : {}) };
+      const next = await api<{ id: number }>(url, { method: "POST", ...(bind ? { revision: current.revision } : {}), body: jsonBody(payload) });
       setTestId(next.id); if (configuration) setDingTestId(next.id); await history.refetch();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "提交失败，请重试。"); }
-    finally { inFlight.current = false; setBusy(false); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "提交失败，请重试。"); await refreshConflict(cause); }
+    finally { inFlight.current = false; setBusy(false); setLookupPending(false); }
   }
   async function savePreference(changes: Partial<Pick<Settings, "windows_enabled" | "dingtalk_enabled" | "notify_time">>) {
     if (inFlight.current) return;
@@ -145,15 +152,15 @@ export function NotificationSettings() {
         <div className="notification-channel-heading"><strong>钉钉单聊通知</strong><div className="notification-channel-actions">
           <PreferenceToggle label="钉钉单聊通知" checked={current.dingtalk_enabled} disabled={busy} onChange={toggleDing} />
         </div></div>
-        <p className="notification-policy">机器人应用需开通 qyapi_robot_sendmsg 权限</p>
+        <p className="notification-policy">机器人应用需开通 qyapi_robot_sendmsg、qyapi_get_member_by_mobile 权限</p>
         <fieldset className="notification-credentials" aria-label="钉钉应用机器人" disabled={credentialsDisabled} inert={!current.dingtalk_enabled}>
           <label>Client ID<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.client_id} onChange={(e) => change("client_id", e.target.value)} /></label>
           <label>Client Secret<input disabled={credentialsDisabled} type="password" autoComplete="new-password" maxLength={2048} placeholder={settings.data?.secret_set ? "已保存，留空保留" : "填写应用密钥"} value={current.client_secret} onChange={(e) => change("client_secret", e.target.value)} /></label>
           <label>RobotCode<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.robot_code} onChange={(e) => change("robot_code", e.target.value)} /></label>
-          <label>接收人 UserID<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.user_id} onChange={(e) => change("user_id", e.target.value)} /></label>
+          <label>接收手机号<input disabled={credentialsDisabled} type="tel" autoComplete="off" maxLength={32} placeholder={settings.data?.user_id ? "已绑定，输入新手机号更换" : "填写接收手机号"} value={current.phone} onChange={(e) => change("phone", e.target.value)} /></label>
         </fieldset>
         <div className="notification-config-actions"><span className="notification-save-status" role="status">{saved ? "已保存" : ""}</span>
-          <button type="button" className="button" aria-label="测试钉钉通知" disabled={busy || dingPending || !settings.data?.worker_available || !current.dingtalk_enabled || !completeDing} onClick={() => void send("dingtalk")}>{dingPending ? "测试中…" : "测试"}</button>
+          <button type="button" className="button" aria-label="测试钉钉通知" disabled={busy || dingPending || !settings.data?.worker_available || !current.dingtalk_enabled || !completeDing} onClick={() => void send("dingtalk")}>{lookupPending ? "查询中…" : dingPending ? "测试中…" : binding ? "绑定并测试" : "测试"}</button>
           <button type="submit" className="button primary" disabled={busy || !current.dingtalk_enabled || !dirtyDing || !dingPassed}>保存配置</button>
         </div>
         {current.dingtalk_enabled && dirtyDing && !dingPassed && <p className="notification-feedback muted">测试成功后保存配置生效。</p>}

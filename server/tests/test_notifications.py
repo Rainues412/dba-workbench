@@ -200,3 +200,87 @@ def test_dingtalk_test_receipt_rejects_expired_or_changed_secret(client, isolate
         conn.execute("UPDATE notification_deliveries SET created_at=datetime('now','-16 minutes') WHERE id=?", (delivery_id,))
     assert save(client, body).status_code == 422
     assert client.get("/api/notifications/settings").json()["revision"] == 1
+
+
+def test_phone_binding_only_saves_resolved_user_after_success_and_never_persists_phone(client, isolated_app, monkeypatch):
+    from backend.routers import notifications
+    _, path = isolated_app
+    phone = "13800000000"
+    calls = []
+    def post(url, payload, stage):
+        calls.append((url, payload, stage))
+        if stage == "获取访问令牌":
+            assert payload == {"appKey": "phone-client", "appSecret": "phone-secret"}
+            return {"accessToken": "lookup-token", "expireIn": 7200}
+        assert url == "https://oapi.dingtalk.com/topapi/v2/user/getbymobile?access_token=lookup-token"
+        assert payload == {"mobile": phone}
+        # A second writer can commit during lookup: the settings transaction has ended.
+        with sqlite3.connect(path, timeout=.2) as other:
+            other.execute("INSERT INTO notification_worker VALUES(1,?) ON CONFLICT(id) DO UPDATE SET heartbeat=excluded.heartbeat", (int(time.time()),))
+        return {"errcode": 0, "result": {"userid": "resolved-user"}}
+    monkeypatch.setattr(notifications, "_dingtalk_post", post)
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO notification_worker VALUES(1,?)", (int(time.time()),))
+    config = {"client_id": "phone-client", "client_secret": "phone-secret", "robot_code": "phone-robot"}
+    response = client.post("/api/notifications/bind-test", json={**config, "phone": phone}, headers={"If-Match": "1"})
+    assert response.status_code == 200, response.text
+    delivery_id = response.json()["id"]
+    assert len(calls) == 2
+    assert client.get("/api/notifications/settings").json()["user_id"] == ""
+    assert save(client, {**config, "dingtalk_enabled": True, "test_delivery_id": delivery_id}).status_code == 422
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE notification_deliveries SET state='sent' WHERE id=?", (delivery_id,))
+        assert phone not in "\n".join(conn.iterdump())
+    response = save(client, {**config, "dingtalk_enabled": True, "test_delivery_id": delivery_id})
+    assert response.status_code == 200, response.text
+    assert response.json()["user_id"] == "resolved-user" and response.json()["dingtalk_enabled"]
+    assert phone not in response.text and "phone-secret" not in response.text
+    assert client.post("/api/notifications/test", json={"channel": "dingtalk"}).status_code == 200
+    assert len(calls) == 2  # Saved recipient tests and scheduled sends do not look up the phone again.
+
+
+def test_replacement_phone_lookup_failure_preserves_saved_binding_and_reports_lookup_permission(client, isolated_app, monkeypatch):
+    from backend.routers import notifications
+    from fastapi import HTTPException
+    _, path = isolated_app
+    config = {"client_id": "saved-client", "client_secret": "saved-secret", "robot_code": "saved-robot", "user_id": "saved-user"}
+    receipt = simulate_accepted_draft(client, path, config)
+    assert save(client, {**config, "dingtalk_enabled": True, "test_delivery_id": receipt}).status_code == 200
+    before = client.get("/api/notifications/settings").json()
+    def fail(candidate, phone):
+        raise HTTPException(422, "查询接收人失败，请核对 qyapi_get_member_by_mobile 权限及通讯录授权范围。")
+    monkeypatch.setattr(notifications, "_lookup_user_id", fail)
+    response = client.post("/api/notifications/bind-test", json={"client_id": "saved-client", "robot_code": "saved-robot", "phone": "13800000000"}, headers={"If-Match": "2"})
+    assert response.status_code == 422 and "qyapi_get_member_by_mobile" in response.text
+    assert "13800000000" not in response.text
+    assert client.get("/api/notifications/settings").json() == before
+
+
+def test_binding_rejects_concurrent_setting_change_and_sanitizes_remote_error(client, isolated_app, monkeypatch):
+    from backend.routers import notifications
+    _, path = isolated_app
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO notification_worker VALUES(1,?)", (int(time.time()),))
+    def lookup(candidate, phone):
+        with sqlite3.connect(path) as conn:
+            conn.execute("UPDATE notification_settings SET revision=revision+1")
+        return "stale-result"
+    monkeypatch.setattr(notifications, "_lookup_user_id", lookup)
+    body = {"client_id": "phone-client", "client_secret": "phone-secret", "robot_code": "phone-robot", "phone": "13800000000"}
+    assert client.post("/api/notifications/bind-test", json=body, headers={"If-Match": "1"}).status_code == 409
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT count(*) FROM notification_deliveries").fetchone()[0] == 0
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, limit): return json.dumps({"errcode": 60011, "errmsg": "echo 13800000000 phone-secret lookup-token"}).encode()
+    class Opener:
+        def open(self, request, timeout): return Response()
+    monkeypatch.setattr(notifications.urllib.request, "build_opener", lambda *args: Opener())
+    import pytest
+    with pytest.raises(notifications.HTTPException) as error:
+        notifications._dingtalk_post("https://oapi.dingtalk.com/example", {}, "查询接收人")
+    detail = error.value.detail
+    assert "qyapi_get_member_by_mobile" in detail and "60011" in detail
+    assert all(value not in detail for value in ("13800000000", "phone-secret", "lookup-token"))

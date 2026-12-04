@@ -230,8 +230,14 @@ pub async fn native_request(
     }
     let url = tauri::Url::parse(&format!("http://native.local{path}"))
         .map_err(|_| crypto::error("Invalid local API path"))?;
-    let state = runtime.0.clone();
     let data = body.unwrap_or(Value::Null);
+    if method == "POST" && url.path() == "/api/notifications/bind-test" {
+        let prepared=desktop_db::write_user(window.clone(),&workspace,csrf_token.clone(),"notification-bind-lookup","notification",None,move |conn,_|crate::notifications::prepare_binding(conn,&data,revision)).await?;
+        // Resolve over the network after releasing both the DB transaction and runtime mutex.
+        let resolved=tauri::async_runtime::spawn_blocking(move ||crate::notifications::resolve_binding(prepared)).await.map_err(|_|CommandError::storage())??;
+        return desktop_db::write_user(window,&workspace,csrf_token,"notification-bind-test","notification",None,move |conn,_|crate::notifications::enqueue_binding(conn,resolved)).await;
+    }
+    let state = runtime.0.clone();
     let read = method_is_read(&method);
     let route = move |conn: &Connection, user: i64| {
         let mut state = state.lock().map_err(|_| CommandError::storage())?;

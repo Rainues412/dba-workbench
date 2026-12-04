@@ -100,7 +100,7 @@ fn apply_changes(mut s: Settings, patch: Changes) -> Result<Settings> {
         s.secret_dpapi=crate::native_crypto::encoded(&native_windows::dpapi(v.as_bytes(),true)?);
     }
     if s.dingtalk_enabled && [&s.client_id,&s.secret_dpapi,&s.robot_code,&s.user_id].iter().any(|s|s.is_empty()) {
-        return Err(invalid("请填写 Client ID、Client Secret、RobotCode 和接收人的 UserID。"));
+        return Err(invalid("请填写 Client ID、Client Secret、RobotCode 并绑定接收人。"));
     }
     Ok(s)
 }
@@ -119,6 +119,45 @@ struct TestMessage {
     channel: String,
     configuration: Option<DraftConfiguration>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindingConfiguration {
+    client_id: String,
+    #[serde(default)]
+    client_secret: String,
+    robot_code: String,
+    phone: String,
+}
+pub(crate) struct Binding {
+    candidate: Settings,
+    phone: zeroize::Zeroizing<String>,
+}
+pub(crate) fn prepare_binding(conn: &Connection, data: &Value, revision: Option<i64>) -> Result<Binding> {
+    if !worker_available(conn) { return Err(CommandError::new(503,"请启动原生桌面工作台并保持托盘运行。")); }
+    let expected=revision.ok_or_else(||CommandError::new(428,"If-Match is required"))?;
+    let body:BindingConfiguration=serde_json::from_value(data.clone()).map_err(|_|invalid("手机号绑定格式不正确。"))?;
+    let phone=body.phone.trim();
+    let digits=phone.strip_prefix('+').unwrap_or(phone);
+    if !(7..=20).contains(&digits.len()) || !digits.bytes().all(|v|v.is_ascii_digit()) {return Err(invalid("请填写有效的接收手机号。"));}
+    let saved=load(conn)?;
+    if saved.revision!=expected {return Err(CommandError::new(409,"通知设置已更新，请核对后重试。"));}
+    let candidate=apply_changes(saved,Changes{dingtalk_enabled:Some(true),client_id:Some(body.client_id),client_secret:Some(body.client_secret),robot_code:Some(body.robot_code),user_id:Some("pending-lookup".into()),..Default::default()})?;
+    Ok(Binding{candidate,phone:zeroize::Zeroizing::new(phone.to_string())})
+}
+pub(crate) fn resolve_binding(mut binding: Binding) -> Result<Binding> {
+    let client=reqwest::blocking::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build().map_err(|_|CommandError::storage())?;
+    let mut sender=DingTalk{client,token:None,#[cfg(test)] endpoint:None};
+    binding.candidate.user_id=sender.lookup_user_id(&binding.candidate,&binding.phone).map_err(|error|CommandError::new(422,error))?;
+    binding.phone.clear();
+    Ok(binding)
+}
+pub(crate) fn enqueue_binding(conn: &Connection, binding: Binding) -> Result<Value> {
+    if load(conn)?.revision!=binding.candidate.revision {return Err(CommandError::new(409,"通知设置已更新，请核对后重试。"));}
+    if !worker_available(conn) {return Err(CommandError::new(503,"通知后台已停止，请启动工作台后重试。"));}
+    let snapshot=serde_json::to_string(&binding.candidate).map_err(|_|CommandError::storage())?;
+    conn.execute("INSERT INTO notification_deliveries(channel,draft_test,draft_config) VALUES('dingtalk',1,?1)",[snapshot])?;
+    Ok(json!({"id":conn.last_insert_rowid(),"state":"pending"}))
+}
 pub(crate) fn request(
     conn: &Connection,
     url: &tauri::Url,
@@ -132,15 +171,17 @@ pub(crate) fn request(
         ("PUT","/api/notifications/settings") => {
             if data.as_object().is_none_or(|o|o.values().any(Value::is_null)){return Err(invalid("设置值不能为空。"));}
             let expected=revision.ok_or_else(||CommandError::new(428,"If-Match is required"))?;
-            let patch:Changes=serde_json::from_value(data.clone()).map_err(|_|invalid("通知设置格式不正确。"))?;
+            let mut patch:Changes=serde_json::from_value(data.clone()).map_err(|_|invalid("通知设置格式不正确。"))?;
             let mut s=load(conn)?;
             if s.revision!=expected { return Err(CommandError::new(409,"通知设置已更新，请重新读取。")); }
             let requires_test=patch.dingtalk_enabled==Some(true) || patch.client_id.is_some() || patch.client_secret.is_some() || patch.robot_code.is_some() || patch.user_id.is_some();
             let test_id=patch.test_delivery_id;
+            let proof:Option<String>=if requires_test {conn.query_row("SELECT draft_config FROM notification_deliveries WHERE id=?1 AND draft_test=1 AND state='sent' AND created_at>=datetime('now','-15 minutes')",[test_id],|r|r.get(0)).optional()?}else{None};
+            let tested=proof.and_then(|value|serde_json::from_str::<Settings>(&value).ok());
+            if patch.user_id.is_none() && requires_test {patch.user_id=tested.as_ref().map(|value|value.user_id.clone());}
             s=apply_changes(s,patch)?;
             if requires_test {
-                let proof:Option<String>=conn.query_row("SELECT draft_config FROM notification_deliveries WHERE id=?1 AND draft_test=1 AND state='sent' AND created_at>=datetime('now','-15 minutes')",[test_id],|r|r.get(0)).optional()?;
-                let matches=proof.and_then(|value|serde_json::from_str::<Settings>(&value).ok()).is_some_and(|tested| {
+                let matches=tested.is_some_and(|tested| {
                     if s.client_id!=tested.client_id || s.robot_code!=tested.robot_code || s.user_id!=tested.user_id {return false;}
                     let clear=|encoded:&str|crate::native_crypto::decoded(encoded).ok().and_then(|v|native_windows::dpapi(&v,false).ok());
                     let secret=clear(&s.secret_dpapi);
@@ -324,13 +365,12 @@ impl DingTalk {
                 .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
                 .take(100)
                 .collect();
-            return Err(format!(
-                "钉钉拒绝请求（{code}），请核对凭据、机器人发送权限和应用可用范围。"
-            ));
+            let hint=if path.ends_with("batchSend") {"请核对 qyapi_robot_sendmsg 权限和应用可用范围"}else{"请核对 Client ID 和 Client Secret"};
+            return Err(format!("钉钉拒绝请求（{code}），{hint}。"));
         }
         Ok(value)
     }
-    fn send(&mut self, s: &Settings, title: &str, body: &str) -> std::result::Result<(), String> {
+    fn access_token(&mut self, s: &Settings) -> std::result::Result<String, String> {
         let now = Utc::now().timestamp();
         if !self
             .token
@@ -358,8 +398,26 @@ impl DingTalk {
                 token.into(),
             ));
         }
-        let token = &self.token.as_ref().unwrap().2;
-        let result=self.post("/v1.0/robot/oToMessages/batchSend",Some(token),&json!({"robotCode":s.robot_code,"userIds":[s.user_id],"msgKey":"sampleText","msgParam":json!({"content":format!("{title}\n{body}")}).to_string()}));
+        Ok(self.token.as_ref().unwrap().2.clone())
+    }
+    fn lookup_user_id(&mut self, s: &Settings, phone: &str) -> std::result::Result<String, String> {
+        let token=self.access_token(s).map_err(|error|format!("获取访问令牌失败：{error}"))?;
+        let endpoint="https://oapi.dingtalk.com";
+        #[cfg(test)]
+        let endpoint=self.endpoint.as_deref().unwrap_or(endpoint);
+        let response=self.client.post(format!("{endpoint}/topapi/v2/user/getbymobile")).query(&[("access_token",token)]).json(&json!({"mobile":phone})).send().map_err(|_|"查询接收人失败：无法连接钉钉，请检查网络后重试。".to_string())?;
+        let success=response.status().is_success();
+        let value:Value=response.json().map_err(|_|"查询接收人失败：钉钉响应无效，请重试。".to_string())?;
+        if !success || (value["errcode"]!=0 && value["errcode"]!="0") {
+            let raw=value.get("code").or_else(||value.get("errcode")).cloned().unwrap_or(json!("unknown"));
+            let code:String=raw.to_string().chars().filter(|v|v.is_ascii_alphanumeric()||matches!(v,'.'|'_'|'-')).take(100).collect();
+            return Err(format!("查询接收人失败（{code}），请核对 qyapi_get_member_by_mobile 权限、手机号及通讯录授权范围。"));
+        }
+        identifier(value["result"]["userid"].as_str().unwrap_or("").to_string()).map_err(|_|"查询接收人失败：用户标识无效，请核对通讯录授权范围。".to_string()).and_then(|id|if id.is_empty(){Err("查询接收人失败：未返回用户标识，请核对手机号和通讯录授权范围。".into())}else{Ok(id)})
+    }
+    fn send(&mut self, s: &Settings, title: &str, body: &str) -> std::result::Result<(), String> {
+        let token=self.access_token(s)?;
+        let result=self.post("/v1.0/robot/oToMessages/batchSend",Some(&token),&json!({"robotCode":s.robot_code,"userIds":[s.user_id],"msgKey":"sampleText","msgParam":json!({"content":format!("{title}\n{body}")}).to_string()}));
         if result.is_err() {
             self.token = None;
         }
@@ -371,7 +429,7 @@ impl DingTalk {
                 .as_array()
                 .is_some_and(|v| !v.is_empty())
         {
-            return Err("钉钉未接受此接收人，请核对 UserID、应用可用范围或发送频率。".into());
+            return Err("钉钉未接受此接收人，请核对接收人、qyapi_robot_sendmsg 权限、应用可用范围或发送频率。".into());
         }
         if value["processQueryKey"]
             .as_str()
@@ -911,6 +969,63 @@ mod tests {
         tick(&c,Utc::now().timestamp(),|_,_,_,_|panic!("expired test")).unwrap();
         let count:i64=c.query_row("SELECT count(*) FROM notification_deliveries WHERE draft_config!=''",[],|r|r.get(0)).unwrap();assert_eq!(count,0);
         assert!(!load(&c).unwrap().dingtalk_enabled);
+    }
+    #[test]
+    fn notification_phone_binding_resolves_then_tests_and_saves_without_persisting_phone() {
+        let db=Db::new();let c=db.conn();
+        c.execute("INSERT INTO notification_worker VALUES(1,?1)",[Utc::now().timestamp()]).unwrap();
+        let data=json!({"client_id":"phone-client","client_secret":"phone-secret","robot_code":"phone-robot","phone":"13800000000"});
+        let mut binding=prepare_binding(&c,&data,Some(1)).unwrap();
+        let server=tiny_http::Server::http("127.0.0.1:0").unwrap();let endpoint=format!("http://{}",server.server_addr());
+        let handler=std::thread::spawn(move || {
+            for index in 0..2 {
+                let mut request=server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+                let mut text=String::new();request.as_reader().read_to_string(&mut text).unwrap();let body:Value=serde_json::from_str(&text).unwrap();
+                let reply=if index==0 {
+                    assert_eq!(request.url(),"/v1.0/oauth2/accessToken");assert_eq!(body["appSecret"],"phone-secret");json!({"accessToken":"lookup-token","expireIn":7200})
+                }else{
+                    assert_eq!(request.url(),"/topapi/v2/user/getbymobile?access_token=lookup-token");assert_eq!(body["mobile"],"13800000000");json!({"errcode":0,"result":{"userid":"resolved-user"}})
+                };
+                request.respond(tiny_http::Response::from_string(reply.to_string()).with_header(tiny_http::Header::from_bytes("Content-Type","application/json").unwrap())).unwrap();
+            }
+        });
+        let client=reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build().unwrap();let mut sender=DingTalk{client,token:None,endpoint:Some(endpoint)};
+        binding.candidate.user_id=sender.lookup_user_id(&binding.candidate,&binding.phone).unwrap();binding.phone.clear();handler.join().unwrap();
+        let queued=enqueue_binding(&c,binding).unwrap();let id=queued["id"].as_i64().unwrap();
+        let snapshot:String=c.query_row("SELECT draft_config FROM notification_deliveries WHERE id=?1",[id],|r|r.get(0)).unwrap();assert!(!snapshot.contains("13800000000"));assert!(!snapshot.contains("phone-secret"));
+        assert_eq!(load(&c).unwrap().user_id,"");
+        let save=json!({"dingtalk_enabled":true,"client_id":"phone-client","client_secret":"phone-secret","robot_code":"phone-robot","test_delivery_id":id});
+        assert!(call(&c,"PUT","/api/notifications/settings",save.clone(),Some(1)).is_err());
+        tick(&c,Utc::now().timestamp(),|s,channel,_,_|{assert_eq!(channel,"dingtalk");assert_eq!(s.user_id,"resolved-user");Ok(())}).unwrap();
+        call(&c,"PUT","/api/notifications/settings",save,Some(1)).unwrap();assert_eq!(load(&c).unwrap().user_id,"resolved-user");
+    }
+    #[test]
+    fn notification_phone_binding_rejects_stale_results_and_preserves_previous_binding() {
+        let db=Db::new();let c=db.conn();setting(&c);
+        c.execute("INSERT INTO notification_worker VALUES(1,?1)",[Utc::now().timestamp()]).unwrap();
+        let data=json!({"client_id":"test-client","robot_code":"test-robot","phone":"13800000000"});
+        let mut binding=prepare_binding(&c,&data,Some(1)).unwrap();binding.candidate.user_id="replacement".into();binding.phone.clear();
+        c.execute("UPDATE notification_settings SET revision=revision+1",[]).unwrap();
+        assert!(enqueue_binding(&c,binding).is_err());assert_eq!(load(&c).unwrap().user_id,"self-user");
+        assert!(prepare_binding(&c,&json!({"client_id":"test-client","robot_code":"test-robot","phone":"invalid"}),Some(2)).is_err());
+        assert_eq!(c.query_row("SELECT count(*) FROM notification_deliveries",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+    #[test]
+    fn notification_phone_lookup_error_names_permission_without_echoing_credentials_or_phone() {
+        let db=Db::new();let c=db.conn();setting(&c);
+        let server=tiny_http::Server::http("127.0.0.1:0").unwrap();let endpoint=format!("http://{}",server.server_addr());
+        let handler=std::thread::spawn(move || {
+            for index in 0..2 {
+                let request=server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+                let reply=if index==0 {json!({"accessToken":"sensitive-token","expireIn":7200})} else {json!({"errcode":60011,"errmsg":"echo 13800000000 test-only-secret sensitive-token"})};
+                request.respond(tiny_http::Response::from_string(reply.to_string()).with_header(tiny_http::Header::from_bytes("Content-Type","application/json").unwrap())).unwrap();
+            }
+        });
+        let client=reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build().unwrap();let mut sender=DingTalk{client,token:None,endpoint:Some(endpoint)};
+        let error=sender.lookup_user_id(&load(&c).unwrap(),"13800000000").unwrap_err();handler.join().unwrap();
+        assert!(error.contains("qyapi_get_member_by_mobile"));assert!(error.contains("60011"));
+        for sensitive in ["13800000000","test-only-secret","sensitive-token"] {assert!(!error.contains(sensitive));}
+        assert_eq!(load(&c).unwrap().user_id,"self-user");assert_eq!(c.query_row("SELECT count(*) FROM notification_deliveries",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     }
     #[test]
     #[ignore = "Submits a visible Windows system test notification"]

@@ -3,6 +3,9 @@ import base64
 import json
 import time
 import re
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -74,7 +77,11 @@ def _apply_changes(saved, changes):
         except OSError:
             raise HTTPException(503, "无法加密钉钉密钥，请在当前 Windows 账户下重试。") from None
     if saved["dingtalk_enabled"] and not all(saved[k] for k in ("client_id", "secret_dpapi", "robot_code", "user_id")):
-        raise HTTPException(422, "请填写 Client ID、Client Secret、RobotCode 和接收人的 UserID。")
+        raise HTTPException(422, "请填写 Client ID、Client Secret、RobotCode 并绑定接收人。")
+
+
+def _decrypt_secret(value):
+    return _dpapi(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)), False)
 
 
 @router.put("/settings")
@@ -87,17 +94,22 @@ def update_settings(body: Changes, if_match: str | None = Header(None)):
         saved = dict(conn.execute("SELECT * FROM notification_settings WHERE id=1").fetchone())
         if saved["revision"] != revision:
             raise HTTPException(409, "通知设置已更新，请重新读取。")
-        _apply_changes(saved, changes)
         requires_test = changes.get("dingtalk_enabled") is True or any(k in changes for k in ("client_id", "client_secret", "robot_code", "user_id"))
+        tested = {}
         if requires_test:
             proof = conn.execute("""SELECT draft_config FROM notification_deliveries WHERE id=? AND draft_test=1
                 AND state='sent' AND created_at>=datetime('now','-15 minutes')""", (changes.get("test_delivery_id"),)).fetchone()
             try:
                 tested = json.loads(proof[0]) if proof and proof[0] else {}
+            except ValueError:
+                tested = {}
+        if requires_test and "user_id" not in changes and tested.get("user_id"):
+            changes["user_id"] = tested["user_id"]
+        _apply_changes(saved, changes)
+        if requires_test:
+            try:
                 same_fields = all(saved[k] == tested.get(k) for k in ("client_id", "robot_code", "user_id"))
-                def decrypt_secret(value):
-                    return _dpapi(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)), False)
-                same_secret = same_fields and decrypt_secret(saved["secret_dpapi"]) == decrypt_secret(tested["secret_dpapi"])
+                same_secret = same_fields and _decrypt_secret(saved["secret_dpapi"]) == _decrypt_secret(tested["secret_dpapi"])
             except (ValueError, KeyError, OSError):
                 same_secret = False
             if not same_secret:
@@ -146,6 +158,91 @@ class TestMessage(BaseModel):
     configuration: DraftConfiguration | None = None
 
 
+class BindingConfiguration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_id: str = Field(max_length=256)
+    client_secret: str = Field(default="", max_length=2048)
+    robot_code: str = Field(max_length=256)
+    phone: str = Field(max_length=32)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _dingtalk_post(url, payload, stage):
+    request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.build_opener(_NoRedirect()).open(request, timeout=15) as response:
+            value = json.loads(response.read(1024 * 1024))
+            success = 200 <= response.status < 300
+    except urllib.error.HTTPError as error:
+        try:
+            value = json.loads(error.read(1024 * 1024))
+        except (ValueError, OSError):
+            value = {}
+        success = False
+    except (OSError, ValueError):
+        raise HTTPException(422, f"{stage}失败：无法连接钉钉或响应无效，请重试。") from None
+    if not isinstance(value, dict):
+        raise HTTPException(422, f"{stage}失败：钉钉响应无效，请重试。")
+    if not success or value.get("errcode") not in (None, 0, "0") or (stage == "查询接收人" and value.get("errcode") not in (0, "0")):
+        code = re.sub(r"[^a-zA-Z0-9._-]", "", str(value.get("code", value.get("errcode", "unknown"))))[:100]
+        hint = "请核对 qyapi_get_member_by_mobile 权限、手机号及通讯录授权范围" if stage == "查询接收人" else "请核对 Client ID 和 Client Secret"
+        raise HTTPException(422, f"{stage}失败（{code}），{hint}。")
+    return value
+
+
+def _lookup_user_id(candidate, phone):
+    try:
+        secret = _decrypt_secret(candidate["secret_dpapi"]).decode()
+    except (OSError, ValueError):
+        raise HTTPException(422, "无法解密钉钉密钥，请在当前 Windows 账户下重新填写。") from None
+    token = _dingtalk_post("https://api.dingtalk.com/v1.0/oauth2/accessToken", {"appKey": candidate["client_id"], "appSecret": secret}, "获取访问令牌").get("accessToken")
+    if not isinstance(token, str) or not token:
+        raise HTTPException(422, "获取访问令牌失败，请核对 Client ID 和 Client Secret。")
+    value = _dingtalk_post("https://oapi.dingtalk.com/topapi/v2/user/getbymobile?" + urllib.parse.urlencode({"access_token": token}), {"mobile": phone}, "查询接收人")
+    result = value.get("result")
+    user_id = result.get("userid") if isinstance(result, dict) else None
+    if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 256 or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in user_id):
+        raise HTTPException(422, "查询接收人失败，请核对手机号、qyapi_get_member_by_mobile 权限及通讯录授权范围。")
+    return user_id.strip()
+
+
+def _queue_draft(conn, candidate):
+    snapshot = {key: value for key, value in candidate.items() if key != "id"}
+    snapshot["windows_enabled"] = bool(snapshot["windows_enabled"])
+    snapshot["dingtalk_enabled"] = bool(snapshot["dingtalk_enabled"])
+    cursor = conn.execute("INSERT INTO notification_deliveries(channel,draft_test,draft_config) VALUES('dingtalk',1,?)", (json.dumps(snapshot),))
+    return {"id": cursor.lastrowid, "state": "pending"}
+
+
+@router.post("/bind-test")
+def bind_and_test(body: BindingConfiguration, if_match: str | None = Header(None)):
+    revision = expected_revision(if_match)
+    phone = body.phone.strip()
+    if not re.fullmatch(r"\+?[0-9]{7,20}", phone):
+        raise HTTPException(422, "请填写有效的接收手机号。")
+    with get_db_ctx() as conn:
+        if not _available(conn):
+            raise HTTPException(503, "请启动原生桌面工作台并保持托盘运行。")
+        candidate = dict(conn.execute("SELECT * FROM notification_settings WHERE id=1").fetchone())
+        if candidate["revision"] != revision:
+            raise HTTPException(409, "通知设置已更新，请核对后重试。")
+        _apply_changes(candidate, {**body.model_dump(exclude={"phone"}), "dingtalk_enabled": True, "user_id": "pending-lookup"})
+    # Phone and access token stay in this request only; no transaction is held over network I/O.
+    candidate["user_id"] = _lookup_user_id(candidate, phone)
+    with get_db_ctx() as conn:
+        if conn.execute("SELECT revision FROM notification_settings WHERE id=1").fetchone()[0] != revision:
+            raise HTTPException(409, "通知设置已更新，请核对后重试。")
+        if not _available(conn):
+            raise HTTPException(503, "通知后台已停止，请启动工作台后重试。")
+        queued = _queue_draft(conn, candidate)
+        conn.commit()
+        return queued
+
+
 def _require_channel(conn, channel):
     if not _available(conn):
         raise HTTPException(503, "请启动原生桌面工作台并保持托盘运行。")
@@ -163,10 +260,9 @@ def test_message(body: TestMessage):
                 raise HTTPException(422, "仅钉钉支持测试未保存的配置。")
             candidate = dict(conn.execute("SELECT * FROM notification_settings WHERE id=1").fetchone())
             _apply_changes(candidate, {**body.configuration.model_dump(), "dingtalk_enabled": True})
-            candidate.pop("id")
-            candidate["windows_enabled"] = bool(candidate["windows_enabled"])
-            candidate["dingtalk_enabled"] = bool(candidate["dingtalk_enabled"])
-            cursor = conn.execute("INSERT INTO notification_deliveries(channel,draft_test,draft_config) VALUES('dingtalk',1,?)", (json.dumps(candidate),))
+            queued = _queue_draft(conn, candidate)
+            conn.commit()
+            return queued
         else:
             _require_channel(conn, body.channel)
             cursor = conn.execute("INSERT INTO notification_deliveries(channel) VALUES(?)", (body.channel,))
