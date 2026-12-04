@@ -1,5 +1,6 @@
 """HTTP configuration/outbox contract; delivery belongs to the native host."""
 import base64
+import json
 import sqlite3
 import time
 
@@ -10,12 +11,26 @@ def save(client, changes, revision=1):
     return client.put("/api/notifications/settings", json=changes, headers={"If-Match": str(revision)})
 
 
+def simulate_accepted_draft(client, path, configuration):
+    # HTTP only enqueues. Simulate the native worker accepting the test here;
+    # native tests exercise the real queue transition and sender contract.
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO notification_worker VALUES(1,?) ON CONFLICT(id) DO UPDATE SET heartbeat=excluded.heartbeat", (int(time.time()),))
+    queued = client.post("/api/notifications/test", json={"channel": "dingtalk", "configuration": configuration})
+    assert queued.status_code == 200, queued.text
+    delivery_id = queued.json()["id"]
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE notification_deliveries SET state='sent' WHERE id=?", (delivery_id,))
+    return delivery_id
+
+
 def test_notification_secret_is_encrypted_and_never_returned(client, isolated_app):
     _, path = isolated_app
     initial = client.get("/api/notifications/settings").json()
     assert not initial["windows_enabled"] and not initial["secret_set"]
-    response = save(client, {"windows_enabled": True, "dingtalk_enabled": True,
-        "client_id": "test-client", "client_secret": "isolated-notification-secret", "robot_code": "test-robot", "user_id": "self-user"})
+    configuration = {"client_id": "test-client", "client_secret": "isolated-notification-secret", "robot_code": "test-robot", "user_id": "self-user"}
+    proof = simulate_accepted_draft(client, path, configuration)
+    response = save(client, {"windows_enabled": True, "dingtalk_enabled": True, **configuration, "test_delivery_id": proof})
     assert response.status_code == 200, response.text
     assert response.json()["secret_set"] and "isolated-notification-secret" not in response.text
     assert "secret_dpapi" not in response.json() and "client_secret" not in response.json()
@@ -134,3 +149,54 @@ def test_time_recheck_upgrade_preserves_saved_settings_and_schema18_backup(tmp_p
         assert backup.execute("PRAGMA user_version").fetchone()[0] == 18
         assert backup.execute("SELECT notify_time,revision FROM notification_settings").fetchone() == ("10:15", 4)
         assert "immediate" not in [row[1] for row in backup.execute("PRAGMA table_info(notification_deliveries)")]
+    with sqlite3.connect(path.with_name("configured-workspace.before-notification-draft-tests.db")) as backup:
+        assert backup.execute("PRAGMA user_version").fetchone()[0] == 19
+        assert backup.execute("SELECT notify_time,revision FROM notification_settings").fetchone() == ("10:15", 4)
+        assert "draft_config" not in [row[1] for row in backup.execute("PRAGMA table_info(notification_deliveries)")]
+
+
+def test_dingtalk_draft_is_tested_before_enable_or_save_without_exposing_secret(client, isolated_app):
+    _, path = isolated_app
+    configuration = {"client_id": "draft-client", "client_secret": "draft-only-secret", "robot_code": "draft-robot", "user_id": "draft-user"}
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO notification_worker VALUES(1,?)", (int(time.time()),))
+    before = client.get("/api/notifications/settings").json()
+    assert save(client, {**configuration, "dingtalk_enabled": True}).status_code == 422
+    queued = client.post("/api/notifications/test", json={"channel": "dingtalk", "configuration": configuration})
+    assert queued.status_code == 200, queued.text
+    delivery_id = queued.json()["id"]
+    assert client.get("/api/notifications/settings").json() == before
+    for url in ("/api/notifications/deliveries", f"/api/notifications/deliveries/{delivery_id}"):
+        response = client.get(url)
+        assert response.status_code == 200
+        assert "draft-only-secret" not in response.text and "draft_config" not in response.text and "secret_dpapi" not in response.text
+    with sqlite3.connect(path) as conn:
+        snapshot = conn.execute("SELECT draft_config FROM notification_deliveries WHERE id=?", (delivery_id,)).fetchone()[0]
+        assert "draft-only-secret" not in snapshot
+        candidate = json.loads(snapshot)
+        assert candidate["windows_enabled"] is False and candidate["dingtalk_enabled"] is True
+        encoded = candidate["secret_dpapi"]
+        assert _dpapi(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)), False) == b"draft-only-secret"
+    body = {**configuration, "dingtalk_enabled": True, "test_delivery_id": delivery_id}
+    assert save(client, body).status_code == 422  # Queued is not success.
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE notification_deliveries SET state='sent' WHERE id=?", (delivery_id,))
+    assert save(client, {**body, "user_id": "different-user"}).status_code == 422
+    assert save(client, body).status_code == 200
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT draft_config FROM notification_deliveries WHERE id=?", (delivery_id,)).fetchone()[0] == ""
+    assert save(client, body, 2).status_code == 422  # Receipts are consumed.
+    assert client.post(f"/api/notifications/deliveries/{delivery_id}/retry").status_code == 409
+    assert client.get("/api/notifications/deliveries/99999").status_code == 404
+
+
+def test_dingtalk_test_receipt_rejects_expired_or_changed_secret(client, isolated_app):
+    _, path = isolated_app
+    configuration = {"client_id": "draft-client", "client_secret": "draft-secret", "robot_code": "draft-robot", "user_id": "draft-user"}
+    delivery_id = simulate_accepted_draft(client, path, configuration)
+    body = {**configuration, "dingtalk_enabled": True, "test_delivery_id": delivery_id}
+    assert save(client, {**body, "client_secret": "other-secret"}).status_code == 422
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE notification_deliveries SET created_at=datetime('now','-16 minutes') WHERE id=?", (delivery_id,))
+    assert save(client, body).status_code == 422
+    assert client.get("/api/notifications/settings").json()["revision"] == 1

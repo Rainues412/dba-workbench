@@ -6,11 +6,11 @@ use crate::{
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Settings {
     pub windows_enabled: bool,
     pub dingtalk_enabled: bool,
@@ -66,6 +66,7 @@ struct Changes {
     robot_code: Option<String>,
     user_id: Option<String>,
     clear_secret: Option<bool>,
+    test_delivery_id: Option<i64>,
 }
 fn invalid(message: &str) -> CommandError {
     CommandError::new(422, message)
@@ -76,6 +77,47 @@ fn identifier(value: String) -> Result<String> {
         return Err(invalid("钉钉标识格式不正确。"));
     }
     Ok(value.into())
+}
+fn apply_changes(mut s: Settings, patch: Changes) -> Result<Settings> {
+    if let Some(v)=patch.windows_enabled { s.windows_enabled=v; }
+    if let Some(v)=patch.dingtalk_enabled { s.dingtalk_enabled=v; }
+    if let Some(v)=patch.notify_time {
+        if v.len()!=5 || v.as_bytes()[2]!=b':' || !v.bytes().enumerate().all(|(i,b)|i==2 || b.is_ascii_digit()) || chrono::NaiveTime::parse_from_str(&v,"%H:%M").is_err(){return Err(invalid("请选择有效的通知时间。"));}
+        s.notify_time=v;
+    }
+    if let Some(v)=patch.client_id {
+        let v=identifier(v)?;
+        if v!=s.client_id && patch.client_secret.as_deref().unwrap_or("").is_empty() && !s.secret_dpapi.is_empty() {
+            return Err(invalid("更换 Client ID 时请同时填写新的 Client Secret。"));
+        }
+        s.client_id=v;
+    }
+    if let Some(v)=patch.robot_code { s.robot_code=identifier(v)?; }
+    if let Some(v)=patch.user_id { s.user_id=identifier(v)?; }
+    if patch.clear_secret==Some(true) { s.secret_dpapi.clear(); }
+    if let Some(v)=patch.client_secret.filter(|v|!v.is_empty()) {
+        if v.len()>2048 || v.chars().any(char::is_control) { return Err(invalid("Client Secret 格式不正确。")); }
+        s.secret_dpapi=crate::native_crypto::encoded(&native_windows::dpapi(v.as_bytes(),true)?);
+    }
+    if s.dingtalk_enabled && [&s.client_id,&s.secret_dpapi,&s.robot_code,&s.user_id].iter().any(|s|s.is_empty()) {
+        return Err(invalid("请填写 Client ID、Client Secret、RobotCode 和接收人的 UserID。"));
+    }
+    Ok(s)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftConfiguration {
+    client_id: String,
+    #[serde(default)]
+    client_secret: String,
+    robot_code: String,
+    user_id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestMessage {
+    channel: String,
+    configuration: Option<DraftConfiguration>,
 }
 pub(crate) fn request(
     conn: &Connection,
@@ -93,50 +135,53 @@ pub(crate) fn request(
             let patch:Changes=serde_json::from_value(data.clone()).map_err(|_|invalid("通知设置格式不正确。"))?;
             let mut s=load(conn)?;
             if s.revision!=expected { return Err(CommandError::new(409,"通知设置已更新，请重新读取。")); }
-            if let Some(v)=patch.windows_enabled { s.windows_enabled=v; }
-            if let Some(v)=patch.dingtalk_enabled { s.dingtalk_enabled=v; }
-            if let Some(v)=patch.notify_time {
-                if v.len()!=5 || v.as_bytes()[2]!=b':' || !v.bytes().enumerate().all(|(i,b)|i==2 || b.is_ascii_digit()) || chrono::NaiveTime::parse_from_str(&v,"%H:%M").is_err(){return Err(invalid("请选择有效的通知时间。"));}
-                s.notify_time=v;
-            }
-            if let Some(v)=patch.client_id {
-                let v=identifier(v)?;
-                if v!=s.client_id && patch.client_secret.as_deref().unwrap_or("").is_empty() && !s.secret_dpapi.is_empty() {
-                    return Err(invalid("更换 Client ID 时请同时填写新的 Client Secret。"));
-                }
-                s.client_id=v;
-            }
-            if let Some(v)=patch.robot_code { s.robot_code=identifier(v)?; }
-            if let Some(v)=patch.user_id { s.user_id=identifier(v)?; }
-            if patch.clear_secret==Some(true) { s.secret_dpapi.clear(); }
-            if let Some(v)=patch.client_secret.filter(|v|!v.is_empty()) {
-                if v.len()>2048 || v.chars().any(char::is_control) { return Err(invalid("Client Secret 格式不正确。")); }
-                s.secret_dpapi=crate::native_crypto::encoded(&native_windows::dpapi(v.as_bytes(),true)?);
-            }
-            if s.dingtalk_enabled && [&s.client_id,&s.secret_dpapi,&s.robot_code,&s.user_id].iter().any(|s|s.is_empty()) {
-                return Err(invalid("请填写 Client ID、Client Secret、RobotCode 和接收人的 UserID。"));
+            let requires_test=patch.dingtalk_enabled==Some(true) || patch.client_id.is_some() || patch.client_secret.is_some() || patch.robot_code.is_some() || patch.user_id.is_some();
+            let test_id=patch.test_delivery_id;
+            s=apply_changes(s,patch)?;
+            if requires_test {
+                let proof:Option<String>=conn.query_row("SELECT draft_config FROM notification_deliveries WHERE id=?1 AND draft_test=1 AND state='sent' AND created_at>=datetime('now','-15 minutes')",[test_id],|r|r.get(0)).optional()?;
+                let matches=proof.and_then(|value|serde_json::from_str::<Settings>(&value).ok()).is_some_and(|tested| {
+                    if s.client_id!=tested.client_id || s.robot_code!=tested.robot_code || s.user_id!=tested.user_id {return false;}
+                    let clear=|encoded:&str|crate::native_crypto::decoded(encoded).ok().and_then(|v|native_windows::dpapi(&v,false).ok());
+                    let secret=clear(&s.secret_dpapi);
+                    secret.is_some() && secret==clear(&tested.secret_dpapi)
+                });
+                if !matches {return Err(invalid("请先测试当前钉钉配置，测试成功后再保存。"));}
             }
             if conn.execute("UPDATE notification_settings SET windows_enabled=?1,dingtalk_enabled=?2,client_id=?3,secret_dpapi=?4,robot_code=?5,user_id=?6,notify_time=?8,revision=revision+1 WHERE id=1 AND revision=?7",
                 params![s.windows_enabled,s.dingtalk_enabled,s.client_id,s.secret_dpapi,s.robot_code,s.user_id,expected,s.notify_time])?!=1 {
                 return Err(CommandError::new(409,"通知设置已更新，请重新读取。"));
             }
+            if requires_test {conn.execute("UPDATE notification_deliveries SET draft_config='' WHERE id=?1",[test_id])?;}
             public_settings(conn)
         },
         ("GET","/api/notifications/deliveries") => Ok(json!(desktop_db::query_rows(conn,
-            "SELECT d.id,d.task_id,d.channel,d.state,d.attempts,d.error,d.updated_at,COALESCE(t.title,'通知测试') AS title FROM notification_deliveries d LEFT JOIN tasks t ON t.id=d.task_id ORDER BY d.id DESC LIMIT 30",[])?)),
+            "SELECT d.id,d.task_id,d.channel,d.state,d.attempts,d.draft_test,d.error,d.updated_at,COALESCE(t.title,'通知测试') AS title FROM notification_deliveries d LEFT JOIN tasks t ON t.id=d.task_id ORDER BY d.id DESC LIMIT 30",[])?)),
+        ("GET",p) if p.starts_with("/api/notifications/deliveries/") => {
+            let id=p.trim_start_matches("/api/notifications/deliveries/").parse::<i64>().map_err(|_|invalid("通知记录不存在。"))?;
+            desktop_db::query_rows(conn,"SELECT d.id,d.task_id,d.channel,d.state,d.attempts,d.draft_test,d.error,d.updated_at,COALESCE(t.title,'通知测试') AS title FROM notification_deliveries d LEFT JOIN tasks t ON t.id=d.task_id WHERE d.id=?1",[id])?.into_iter().next().ok_or_else(||CommandError::new(404,"通知记录不存在。"))
+        },
         ("POST","/api/notifications/test") => {
             if !worker_available(conn) { return Err(CommandError::new(503,"请启动原生桌面工作台并保持托盘运行。")); }
-            let channel=data.get("channel").and_then(Value::as_str).unwrap_or("");
+            let body:TestMessage=serde_json::from_value(data.clone()).map_err(|_|invalid("通知测试格式不正确。"))?;
             let s=load(conn)?;
-            if !enabled(&s,channel) { return Err(invalid("请先保存并启用此通知渠道。")); }
-            conn.execute("INSERT INTO notification_deliveries(channel) VALUES(?1)",[channel])?;
+            if let Some(draft)=body.configuration {
+                if body.channel!="dingtalk" {return Err(invalid("仅钉钉支持测试未保存的配置。"));}
+                let candidate=apply_changes(s,Changes{dingtalk_enabled:Some(true),client_id:Some(draft.client_id),client_secret:Some(draft.client_secret),robot_code:Some(draft.robot_code),user_id:Some(draft.user_id),..Default::default()})?;
+                let snapshot=serde_json::to_string(&candidate).map_err(|_|CommandError::storage())?;
+                conn.execute("INSERT INTO notification_deliveries(channel,draft_test,draft_config) VALUES('dingtalk',1,?1)",[snapshot])?;
+            } else {
+                if !enabled(&s,&body.channel) { return Err(invalid("请先保存并启用此通知渠道。")); }
+                conn.execute("INSERT INTO notification_deliveries(channel) VALUES(?1)",[body.channel])?;
+            }
             Ok(json!({"id":conn.last_insert_rowid(),"state":"pending"}))
         },
         ("POST",p) if p.starts_with("/api/notifications/deliveries/") && p.ends_with("/retry") => {
             if !worker_available(conn) { return Err(CommandError::new(503,"请启动原生桌面工作台并保持托盘运行。")); }
             let id=p.trim_start_matches("/api/notifications/deliveries/").trim_end_matches("/retry").parse::<i64>().map_err(|_|invalid("通知记录不存在。"))?;
             let s=load(conn)?;
-            let channel:String=conn.query_row("SELECT channel FROM notification_deliveries WHERE id=?1",[id],|r|r.get(0)).optional()?.ok_or_else(||CommandError::new(404,"通知记录不存在。"))?;
+            let (channel,draft):(String,bool)=conn.query_row("SELECT channel,draft_test FROM notification_deliveries WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||CommandError::new(404,"通知记录不存在。"))?;
+            if draft {return Err(CommandError::new(409,"请使用当前表单重新测试钉钉配置。"));}
             if !enabled(&s,&channel) { return Err(invalid("请先保存并启用此通知渠道。")); }
             if conn.execute("UPDATE notification_deliveries SET state='pending',attempts=0,next_attempt=0,error='',updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND state='failed' AND (task_id IS NULL OR (reminder_date=date('now','localtime') AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=task_id AND t.notification_version=notification_deliveries.reminder_version AND t.status!='已完成' AND date(t.due_date)<=date('now','localtime','+1 day'))))",[id])?!=1 {
                 return Err(CommandError::new(409,"该提醒已取消或当前无需重试。"));
@@ -164,6 +209,7 @@ pub(crate) fn tick(
     // Recover interrupted claims. A crash after remote acceptance can cause a duplicate;
     // these APIs cannot provide exactly-once delivery.
     conn.execute("UPDATE notification_deliveries SET state='failed',next_attempt=?1,error='上次发送中断，请重试。' WHERE state='sending' AND claimed_at < ?2",params![now,now-120])?;
+    conn.execute("UPDATE notification_deliveries SET state=CASE WHEN state IN ('pending','failed') THEN 'skipped' ELSE state END,draft_config='',error=CASE WHEN state IN ('pending','failed') THEN '测试已过期，请重新测试。' ELSE error END,updated_at=CURRENT_TIMESTAMP WHERE draft_test=1 AND draft_config!='' AND created_at<datetime(?1,'unixepoch','-15 minutes')",[now])?;
     let s = load(conn)?;
     conn.execute("UPDATE notification_deliveries SET state='skipped',error='',updated_at=CURRENT_TIMESTAMP WHERE task_id IS NOT NULL AND state IN ('pending','failed') AND (reminder_date!=date(?1,'unixepoch','localtime') OR NOT EXISTS(SELECT 1 FROM tasks t WHERE t.id=task_id AND t.notification_version=notification_deliveries.reminder_version AND t.status!='已完成' AND date(t.due_date)<=date(?1,'unixepoch','localtime','+1 day')))",[now])?;
     for channel in ["windows", "dingtalk"] {
@@ -171,7 +217,7 @@ pub(crate) fn tick(
             conn.execute("INSERT OR IGNORE INTO notification_deliveries(task_id,reminder_version,reminder_date,channel) SELECT id,notification_version,date(?2,'unixepoch','localtime'),?1 FROM tasks WHERE status!='已完成' AND date(due_date)<=date(?2,'unixepoch','localtime','+1 day') AND strftime('%H:%M',?2,'unixepoch','localtime')>=?3",params![channel,now,s.notify_time])?;
         }
     }
-    let jobs=desktop_db::query_rows(conn,"SELECT id FROM notification_deliveries WHERE (state='pending' OR (state='failed' AND attempts<3 AND next_attempt<=?1)) AND ((channel='windows' AND ?2) OR (channel='dingtalk' AND ?3)) AND (task_id IS NULL OR immediate=1 OR strftime('%H:%M',?1,'unixepoch','localtime')>=?4) ORDER BY id LIMIT 20",params![now,s.windows_enabled,s.dingtalk_enabled,s.notify_time])?;
+    let jobs=desktop_db::query_rows(conn,"SELECT id FROM notification_deliveries WHERE (state='pending' OR (state='failed' AND attempts<3 AND next_attempt<=?1)) AND (draft_test=1 OR (channel='windows' AND ?2) OR (channel='dingtalk' AND ?3)) AND (task_id IS NULL OR immediate=1 OR strftime('%H:%M',?1,'unixepoch','localtime')>=?4) ORDER BY id LIMIT 20",params![now,s.windows_enabled,s.dingtalk_enabled,s.notify_time])?;
     for job in jobs {
         let current = now + started.elapsed().as_secs() as i64;
         conn.execute(
@@ -179,11 +225,25 @@ pub(crate) fn tick(
             [current],
         )?;
         let id = job["id"].as_i64().unwrap();
-        let s = load(conn)?;
+        let mut s = load(conn)?;
         let item=desktop_db::query_rows(conn,"SELECT d.*,t.title,t.due_date,t.status,t.notification_version AS current_version,date(t.due_date)<=date(?2,'unixepoch','localtime','+1 day') AS eligible, d.reminder_date=date(?2,'unixepoch','localtime') AS current_day, CAST(julianday(date(?2,'unixepoch','localtime'))-julianday(date(t.due_date)) AS INTEGER) AS overdue_days, strftime('%H:%M',?2,'unixepoch','localtime')>=?3 AS time_ready FROM notification_deliveries d LEFT JOIN tasks t ON t.id=d.task_id WHERE d.id=?1",params![id,current,s.notify_time])?;
         let Some(item) = item.first() else { continue };
         let channel = item["channel"].as_str().unwrap_or("");
-        if !enabled(&s, channel) {
+        let draft_test = item["draft_test"] == 1;
+        if draft_test {
+            let snapshot = item["draft_config"].as_str().unwrap_or("");
+            match serde_json::from_str::<Settings>(snapshot) {
+                Ok(mut candidate) if channel == "dingtalk" => {
+                    // Each draft gets its own OAuth cache identity, separate from live settings.
+                    candidate.revision = -id;
+                    s = candidate;
+                }
+                _ => {
+                    conn.execute("UPDATE notification_deliveries SET state='failed',attempts=3,draft_config='',error='测试配置已失效，请重新测试。' WHERE id=?1",[id])?;
+                    continue;
+                }
+            }
+        } else if !enabled(&s, channel) {
             continue;
         }
         if !item["task_id"].is_null()
@@ -224,7 +284,7 @@ pub(crate) fn tick(
             Err(error) => ("failed", error),
         };
         let attempts = item["attempts"].as_i64().unwrap_or(0) + 1;
-        conn.execute("UPDATE notification_deliveries SET state=?2,error=?3,next_attempt=?4,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND state='sending'",params![id,state,error,current+if attempts==1{60}else{300}])?;
+        conn.execute("UPDATE notification_deliveries SET state=?2,error=?3,next_attempt=?4,draft_config=CASE WHEN draft_test=1 AND ?2!='sent' THEN '' ELSE draft_config END,attempts=CASE WHEN draft_test=1 AND ?2='failed' THEN 3 ELSE attempts END,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND state='sending'",params![id,state,error,current+if attempts==1{60}else{300}])?;
     }
     Ok(())
 }
@@ -429,6 +489,13 @@ mod tests {
             revision,
         )
     }
+    fn verified_save(c: &Connection, mut body: Value, revision: i64) -> Result<Value> {
+        c.execute("INSERT INTO notification_worker VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET heartbeat=excluded.heartbeat",[Utc::now().timestamp()]).unwrap();
+        let queued=call(c,"POST","/api/notifications/test",json!({"channel":"dingtalk","configuration":{"client_id":body["client_id"],"client_secret":body["client_secret"],"robot_code":body["robot_code"],"user_id":body["user_id"]}}),None)?;
+        tick(c,Utc::now().timestamp(),|_,_,_,_|Ok(())).unwrap();
+        body["test_delivery_id"]=queued["id"].clone();
+        call(c,"PUT","/api/notifications/settings",body,Some(revision))
+    }
     #[test]
     fn notification_daily_policy_and_restart_deduplication() {
         let db = Db::new();
@@ -566,14 +633,7 @@ mod tests {
         let s = call(&c, "GET", "/api/notifications/settings", Value::Null, None).unwrap();
         assert_eq!(s["secret_set"], false);
         let body = json!({"dingtalk_enabled":true,"client_id":"test-client","client_secret":"isolated-test-secret","robot_code":"test-robot","user_id":"test-user"});
-        let result = call(
-            &c,
-            "PUT",
-            "/api/notifications/settings",
-            body.clone(),
-            Some(1),
-        )
-        .unwrap();
+        let result = verified_save(&c,body.clone(),1).unwrap();
         assert!(!result.to_string().contains("isolated-test-secret"));
         assert!(result.get("secret_dpapi").is_none());
         assert_eq!(result["secret_set"], true);
@@ -740,7 +800,7 @@ mod tests {
     fn notification_dingtalk_protocol_caches_token_and_rejects_partial_failure() {
         let db = Db::new();
         let c = db.conn();
-        call(&c,"PUT","/api/notifications/settings",json!({"dingtalk_enabled":true,"client_id":"test-client","client_secret":"isolated-test-secret","robot_code":"test-robot","user_id":"self-user"}),Some(1)).unwrap();
+        verified_save(&c,json!({"dingtalk_enabled":true,"client_id":"test-client","client_secret":"isolated-test-secret","robot_code":"test-robot","user_id":"self-user"}),1).unwrap();
         let config = load(&c).unwrap();
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", server.server_addr());
@@ -805,6 +865,52 @@ mod tests {
             .unwrap_err()
             .contains("接收人"));
         handler.join().unwrap();
+    }
+    #[test]
+    fn notification_draft_test_uses_unsaved_credentials_and_requires_matching_success_before_save() {
+        let db=Db::new();let c=db.conn();
+        c.execute("INSERT INTO notification_worker VALUES(1,?1)",[Utc::now().timestamp()]).unwrap();
+        let configuration=json!({"client_id":"draft-client","client_secret":"draft-only-secret","robot_code":"draft-robot","user_id":"draft-user"});
+        let mut body=configuration.clone();body["dingtalk_enabled"]=json!(true);
+        assert!(call(&c,"PUT","/api/notifications/settings",body.clone(),Some(1)).is_err());
+        let queued=call(&c,"POST","/api/notifications/test",json!({"channel":"dingtalk","configuration":configuration}),None).unwrap();
+        let id=queued["id"].as_i64().unwrap();body["test_delivery_id"]=json!(id);
+        assert!(call(&c,"PUT","/api/notifications/settings",body.clone(),Some(1)).is_err());
+        assert!(!load(&c).unwrap().dingtalk_enabled);
+        let snapshot:String=c.query_row("SELECT draft_config FROM notification_deliveries WHERE id=?1",[id],|r|r.get(0)).unwrap();
+        assert!(!snapshot.contains("draft-only-secret"));
+        let mut sent=0;
+        tick(&c,Utc::now().timestamp(),|s,channel,_,_| {
+            sent+=1;assert_eq!(channel,"dingtalk");assert_eq!(s.client_id,"draft-client");assert_eq!(s.user_id,"draft-user");assert_eq!(s.revision,-id);
+            let clear=native_windows::dpapi(&crate::native_crypto::decoded(&s.secret_dpapi).unwrap(),false).unwrap();
+            assert_eq!(&*clear,b"draft-only-secret");Ok(())
+        }).unwrap();assert_eq!(sent,1);
+        let result=call(&c,"GET",&format!("/api/notifications/deliveries/{id}"),Value::Null,None).unwrap();
+        assert_eq!(result["state"],"sent");assert!(result.get("draft_config").is_none());
+        assert!(!load(&c).unwrap().dingtalk_enabled);
+        let mut altered=body.clone();altered["user_id"]=json!("changed-user");
+        assert!(call(&c,"PUT","/api/notifications/settings",altered,Some(1)).is_err());
+        call(&c,"PUT","/api/notifications/settings",body.clone(),Some(1)).unwrap();
+        assert!(load(&c).unwrap().dingtalk_enabled);
+        assert!(call(&c,"PUT","/api/notifications/settings",body,Some(2)).is_err());
+        let snapshot:String=c.query_row("SELECT draft_config FROM notification_deliveries WHERE id=?1",[id],|r|r.get(0)).unwrap();assert!(snapshot.is_empty());
+    }
+    #[test]
+    fn notification_draft_failure_and_expiry_do_not_save_or_retry_old_credentials() {
+        let db=Db::new();let c=db.conn();
+        c.execute("INSERT INTO notification_worker VALUES(1,?1)",[Utc::now().timestamp()]).unwrap();
+        let request=json!({"channel":"dingtalk","configuration":{"client_id":"draft-client","client_secret":"draft-secret","robot_code":"draft-robot","user_id":"draft-user"}});
+        let first=call(&c,"POST","/api/notifications/test",request.clone(),None).unwrap();
+        tick(&c,Utc::now().timestamp(),|_,_,_,_|Err("模拟拒绝".into())).unwrap();
+        let id=first["id"].as_i64().unwrap();
+        let result=call(&c,"GET",&format!("/api/notifications/deliveries/{id}"),Value::Null,None).unwrap();assert_eq!(result["state"],"failed");
+        assert!(call(&c,"POST",&format!("/api/notifications/deliveries/{id}/retry"),json!({}),None).is_err());
+        tick(&c,Utc::now().timestamp()+301,|_,_,_,_|panic!("draft tests require explicit retesting")).unwrap();
+        let second=call(&c,"POST","/api/notifications/test",request,None).unwrap();
+        c.execute("UPDATE notification_deliveries SET created_at=datetime('now','-16 minutes') WHERE id=?1",[second["id"].as_i64().unwrap()]).unwrap();
+        tick(&c,Utc::now().timestamp(),|_,_,_,_|panic!("expired test")).unwrap();
+        let count:i64=c.query_row("SELECT count(*) FROM notification_deliveries WHERE draft_config!=''",[],|r|r.get(0)).unwrap();assert_eq!(count,0);
+        assert!(!load(&c).unwrap().dingtalk_enabled);
     }
     #[test]
     #[ignore = "Submits a visible Windows system test notification"]
