@@ -1,4 +1,5 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, jsonBody } from "../api/client";
 import { PreferenceToggle } from "./PreferenceToggle";
@@ -19,7 +20,8 @@ function stateLabel(d: Delivery) {
     : d.state === "pending" ? "等待发送" : d.state === "sending" ? "正在发送"
     : d.state === "skipped" ? "已取消" : d.attempts < 3 ? "发送失败，等待重试" : "发送失败";
 }
-export function NotificationSettings() {
+export function NotificationSettings({ actionsTarget }: { actionsTarget?: HTMLDivElement | null }) {
+  const formId = useId();
   const client = useQueryClient();
   const settings = useQuery({ queryKey: ["notifications", "settings"], queryFn: ({ signal }) => api<Settings>(`${root}/settings`, { signal }), refetchInterval: 15000 });
   const history = useQuery({ queryKey: ["notifications", "deliveries"], queryFn: ({ signal }) => api<Delivery[]>(`${root}/deliveries`, { signal }), refetchInterval: 4000 });
@@ -59,30 +61,40 @@ export function NotificationSettings() {
     const result = await settings.refetch();
     if (result.data) { setDraft(draftOf(result.data)); setError(""); setSaved(false); }
   }
+  const actions = <>
+    <button type="button" className="button notification-reload" disabled={busy} onClick={() => void reload()}>重新读取</button>
+    <span className="notification-save-status" role="status">{saved ? "已保存" : ""}</span>
+    <button type="submit" form={formId} className="button primary notification-save" disabled={busy || !dirty}>{busy ? "处理中…" : "保存"}</button>
+  </>;
   return <div className="notification-settings">
-    <p className="muted">提醒未完成任务：截止前一天、截止当天，以及逾期后的每天。当日错过时间会补发，工作台需保持托盘运行。</p>
     {!settings.data?.worker_available && <p role="alert">通知后台未运行，请启动原生桌面工作台。</p>}
-    <form onSubmit={(event) => void save(event)}>
-      <label className="preference-row"><strong>每天提醒时间</strong><input aria-label="每天提醒时间" type="time" required value={current.notify_time} disabled={busy} onChange={(e) => change("notify_time", e.target.value)} /></label>
-      <label className="preference-row"><strong>Windows 通知</strong><PreferenceToggle label="Windows 通知" checked={current.windows_enabled} disabled={busy} onChange={(enabled) => change("windows_enabled", enabled)} /></label>
-      <label className="preference-row"><strong>钉钉单聊通知</strong><PreferenceToggle label="钉钉单聊通知" checked={current.dingtalk_enabled} disabled={busy} onChange={(enabled) => change("dingtalk_enabled", enabled)} /></label>
-      <fieldset className="notification-credentials" disabled={busy}>
-        <legend>钉钉应用机器人</legend>
-        <label>Client ID<input autoComplete="off" maxLength={256} value={current.client_id} onChange={(e) => change("client_id", e.target.value)} /></label>
-        <label>Client Secret<input type="password" autoComplete="new-password" maxLength={2048} placeholder={settings.data?.secret_set ? "已保存，留空保留" : "填写应用密钥"} value={current.client_secret} onChange={(e) => change("client_secret", e.target.value)} /></label>
-        <label>RobotCode<input autoComplete="off" maxLength={256} value={current.robot_code} onChange={(e) => change("robot_code", e.target.value)} /></label>
-        <label>接收人 UserID<input autoComplete="off" maxLength={256} value={current.user_id} onChange={(e) => change("user_id", e.target.value)} /></label>
-        {settings.data?.secret_set && <label className="notification-clear"><input type="checkbox" checked={current.clear_secret} onChange={(e) => change("clear_secret", e.target.checked)} />清除已保存密钥（需关闭钉钉通知）</label>}
-      </fieldset>
-      <div className="notification-actions"><button className="button primary" disabled={busy || !dirty}>{busy ? "处理中…" : "保存"}</button>
-        <button type="button" className="button" disabled={busy} onClick={() => void reload()}>重新读取</button>
-        {saved && <span role="status">已保存</span>}
+    <form id={formId} onSubmit={(event) => void save(event)}>
+      <div className="notification-schedule">
+        <label htmlFor={`${formId}-time`}>每天提醒时间</label>
+        <input id={`${formId}-time`} aria-label="每天提醒时间" type="time" required value={current.notify_time} disabled={busy} onChange={(e) => change("notify_time", e.target.value)} />
       </div>
+      <p className="notification-policy">截止前一天、当天及逾期每天提醒。驻留托盘时发送，当日漏发会补发。</p>
+      <section className="notification-channel" aria-label="Windows 通知设置">
+        <div className="notification-channel-heading"><strong>Windows 通知</strong><div className="notification-channel-actions">
+          <button type="button" className="button notification-test" aria-label="测试 Windows 通知" disabled={busy || dirty || !settings.data?.worker_available || !current.windows_enabled} onClick={() => void send("windows")}>测试</button>
+          <PreferenceToggle label="Windows 通知" checked={current.windows_enabled} disabled={busy} onChange={(enabled) => change("windows_enabled", enabled)} />
+        </div></div>
+      </section>
+      <section className="notification-channel" aria-label="钉钉通知设置">
+        <div className="notification-channel-heading"><strong>钉钉单聊通知</strong><div className="notification-channel-actions">
+          <button type="button" className="button notification-test" aria-label="测试钉钉通知" disabled={busy || dirty || !settings.data?.worker_available || !current.dingtalk_enabled} onClick={() => void send("dingtalk")}>测试</button>
+          <PreferenceToggle label="钉钉单聊通知" checked={current.dingtalk_enabled} disabled={busy} onChange={(enabled) => change("dingtalk_enabled", enabled)} />
+        </div></div>
+        <fieldset className="notification-credentials" aria-label="钉钉应用机器人" disabled={busy}>
+          <label>Client ID<input autoComplete="off" maxLength={256} value={current.client_id} onChange={(e) => change("client_id", e.target.value)} /></label>
+          <label>Client Secret<input type="password" autoComplete="new-password" maxLength={2048} placeholder={settings.data?.secret_set ? "已保存，留空保留" : "填写应用密钥"} value={current.client_secret} onChange={(e) => change("client_secret", e.target.value)} /></label>
+          <label>RobotCode<input autoComplete="off" maxLength={256} value={current.robot_code} onChange={(e) => change("robot_code", e.target.value)} /></label>
+          <label>接收人 UserID<input autoComplete="off" maxLength={256} value={current.user_id} onChange={(e) => change("user_id", e.target.value)} /></label>
+          {settings.data?.secret_set && <label className="notification-clear"><input type="checkbox" checked={current.clear_secret} onChange={(e) => change("clear_secret", e.target.checked)} />清除已保存密钥（需关闭钉钉通知）</label>}
+        </fieldset>
+      </section>
     </form>
-    <div className="notification-actions">
-      <button className="button" disabled={busy || dirty || !settings.data?.worker_available || !current.windows_enabled} onClick={() => void send("windows")}>测试 Windows 通知</button>
-      <button className="button" disabled={busy || dirty || !settings.data?.worker_available || !current.dingtalk_enabled} onClick={() => void send("dingtalk")}>测试钉钉通知</button>
-    </div>
+    {actionsTarget ? createPortal(actions, actionsTarget) : <div className="notification-footer-actions">{actions}</div>}
     {error && <p className="notification-feedback" role="alert">{error}</p>}
     {testId && <p className="notification-feedback" role={test?.state === "failed" ? "alert" : "status"}>{test ? stateLabel(test) : "等待发送"}{test?.error ? `：${test.error}` : ""}</p>}
     <details className="notification-history"><summary>最近发送记录</summary>

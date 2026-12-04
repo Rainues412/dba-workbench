@@ -34,7 +34,7 @@ function harness(options: { failSave?: boolean; available?: boolean; secret?: bo
 it("shows the approved daily policy and defaults to 09:30", async () => {
   harness();
   expect(await screen.findByLabelText("每天提醒时间")).toHaveValue("09:30");
-  expect(screen.getByText(/截止前一天、截止当天，以及逾期后的每天/)).toBeInTheDocument();
+  expect(screen.getByText(/截止前一天、当天及逾期每天提醒/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "测试 Windows 通知" })).toBeDisabled();
 });
 it("saves channels, custom time and local credentials with revision protection", async () => {
