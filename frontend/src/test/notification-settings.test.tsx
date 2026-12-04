@@ -166,3 +166,22 @@ it("keeps tests disabled when the native worker is unavailable", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("通知后台未运行");
   expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeDisabled();
 });
+
+it("directly disables every input and rejects edits while DingTalk is off", async () => {
+  harness();
+  const clientId = await screen.findByLabelText("Client ID");
+  for (const label of ["Client ID", "Client Secret", "RobotCode", "接收人 UserID"]) {
+    expect((screen.getByLabelText(label) as HTMLInputElement).disabled).toBe(true);
+  }
+  expect(clientId.closest("fieldset")).toHaveAttribute("inert");
+  fireEvent.change(clientId, { target: { value: "blocked-edit" } });
+  expect(clientId).toHaveValue("test-client");
+  fireEvent.click(screen.getByRole("switch", { name: "钉钉单聊通知" }));
+  expect(clientId.closest("fieldset")).not.toHaveAttribute("inert");
+  expect((clientId as HTMLInputElement).disabled).toBe(false);
+  fireEvent.change(clientId, { target: { value: "editable-client" } });
+  expect(clientId).toHaveValue("editable-client");
+  fireEvent.click(screen.getByRole("switch", { name: "钉钉单聊通知" }));
+  expect(clientId).toBeDisabled();
+  expect(clientId).toHaveValue("editable-client");
+});

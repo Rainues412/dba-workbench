@@ -44,6 +44,7 @@ export function NotificationSettings() {
   if (settings.isPending || (!draft && !settings.isError)) return <p role="status">正在读取通知设置…</p>;
   if (settings.isError || !draft) return <p role="alert">无法读取通知设置。<button className="button" onClick={() => void settings.refetch()}>重试</button></p>;
   const current = draft;
+  const credentialsDisabled = busy || !current.dingtalk_enabled;
   const dirty = Boolean(settings.data && (current.client_id !== settings.data.client_id || current.robot_code !== settings.data.robot_code || current.user_id !== settings.data.user_id || current.client_secret));
   const dirtyDing = dirty || current.dingtalk_enabled !== settings.data?.dingtalk_enabled;
   const test = testStatus.data;
@@ -51,8 +52,10 @@ export function NotificationSettings() {
   const dingPending = dingTestId !== undefined && !dingStatus.isError && (!dingStatus.data || ["pending", "sending"].includes(dingStatus.data.state));
   const completeDing = Boolean(current.client_id.trim() && current.robot_code.trim() && current.user_id.trim() && (current.client_secret || (settings.data?.secret_set && current.client_id.trim() === settings.data.client_id)));
   function change<K extends keyof Draft>(key: K, value: Draft[K]) {
+    const credential = ["client_id", "client_secret", "robot_code", "user_id"].includes(key);
+    if (credential && credentialsDisabled) return;
     setDraft({ ...current, [key]: value }); setSaved(false);
-    if (["client_id", "client_secret", "robot_code", "user_id"].includes(key)) setDingTestId(undefined);
+    if (credential) setDingTestId(undefined);
   }
   async function refreshConflict(cause: unknown) {
     if (!(cause instanceof ApiError) || cause.status !== 409) return;
@@ -126,11 +129,11 @@ export function NotificationSettings() {
         <div className="notification-channel-heading"><strong>钉钉单聊通知</strong><div className="notification-channel-actions">
           <PreferenceToggle label="钉钉单聊通知" checked={current.dingtalk_enabled} disabled={busy} onChange={toggleDing} />
         </div></div>
-        <fieldset className="notification-credentials" aria-label="钉钉应用机器人" disabled={busy || !current.dingtalk_enabled}>
-          <label>Client ID<input autoComplete="off" maxLength={256} value={current.client_id} onChange={(e) => change("client_id", e.target.value)} /></label>
-          <label>Client Secret<input type="password" autoComplete="new-password" maxLength={2048} placeholder={settings.data?.secret_set ? "已保存，留空保留" : "填写应用密钥"} value={current.client_secret} onChange={(e) => change("client_secret", e.target.value)} /></label>
-          <label>RobotCode<input autoComplete="off" maxLength={256} value={current.robot_code} onChange={(e) => change("robot_code", e.target.value)} /></label>
-          <label>接收人 UserID<input autoComplete="off" maxLength={256} value={current.user_id} onChange={(e) => change("user_id", e.target.value)} /></label>
+        <fieldset className="notification-credentials" aria-label="钉钉应用机器人" disabled={credentialsDisabled} inert={!current.dingtalk_enabled}>
+          <label>Client ID<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.client_id} onChange={(e) => change("client_id", e.target.value)} /></label>
+          <label>Client Secret<input disabled={credentialsDisabled} type="password" autoComplete="new-password" maxLength={2048} placeholder={settings.data?.secret_set ? "已保存，留空保留" : "填写应用密钥"} value={current.client_secret} onChange={(e) => change("client_secret", e.target.value)} /></label>
+          <label>RobotCode<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.robot_code} onChange={(e) => change("robot_code", e.target.value)} /></label>
+          <label>接收人 UserID<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.user_id} onChange={(e) => change("user_id", e.target.value)} /></label>
         </fieldset>
         <div className="notification-config-actions"><span className="notification-save-status" role="status">{saved ? "已保存" : ""}</span>
           <button type="button" className="button" aria-label="测试钉钉通知" disabled={busy || dingPending || !settings.data?.worker_available || !current.dingtalk_enabled || !completeDing} onClick={() => void send("dingtalk")}>{dingPending ? "测试中…" : "测试"}</button>

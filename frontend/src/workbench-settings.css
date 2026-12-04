@@ -214,8 +214,10 @@
 .notification-channel-actions { display:flex; align-items:center; gap:14px; flex-shrink:0; }
 .notification-channel-actions .notification-test { min-height:28px; height:28px; padding:0 10px; font-size:12px; }
 .notification-credentials { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:12px 0 0; padding:0; border:0; min-width:0; }
+.notification-credentials:disabled { opacity:.55; }
 .notification-credentials label { display:grid; gap:5px; min-width:0; color:var(--muted); font-size:12px; }
 .notification-credentials input:not([type=checkbox]) { width:100%; min-width:0; height:34px; min-height:34px; padding:0 10px; box-sizing:border-box; color:var(--text-strong); font-size:12px; }
+.notification-credentials input:disabled { background:var(--surface-soft); color:var(--muted); border-color:var(--border); box-shadow:none; outline:none; cursor:not-allowed; }
 .notification-feedback { overflow-wrap:anywhere; font-size:12px; }
 .notification-history { border-top:1px solid var(--border); padding-top:14px; font-size:12px; }
 .notification-history summary { cursor:pointer; }
