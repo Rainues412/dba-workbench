@@ -221,12 +221,20 @@
 .notification-feedback { overflow-wrap:anywhere; font-size:12px; }
 .notification-history { border-top:1px solid var(--border); padding-top:14px; font-size:12px; }
 .notification-history summary { cursor:pointer; }
-.notification-history ul { list-style:none; margin:8px 0 0; padding:0; }
-.notification-history li { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--border); }
-.notification-history li > div { display:grid; gap:4px; min-width:0; flex:1; }
-.notification-history strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
-.notification-history span { color:var(--muted); }
-.notification-history small { color:var(--danger); overflow-wrap:anywhere; }
+.notification-history-count { color:var(--muted); }
+.notification-history-scroll { max-height:280px; overflow-y:auto; overscroll-behavior-y:contain; scrollbar-gutter:stable; margin-top:8px; padding-right:4px; }
+.notification-history-scroll:focus-visible { outline:2px solid var(--primary); outline-offset:2px; border-radius:4px; }
+.notification-history ul { list-style:none; margin:0; padding:0; }
+.notification-history li { display:grid; gap:4px; padding:10px 4px; border-bottom:1px solid var(--border); }
+.notification-history li:last-child { border-bottom:0; }
+.notification-history li:hover { background:var(--surface-tint); }
+.notification-history-top { display:flex; align-items:center; gap:10px; min-width:0; }
+.notification-history strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; line-height:1.5; }
+.notification-history-actions { display:flex; align-items:center; gap:6px; flex-shrink:0; }
+.notification-history-actions .badge { padding:3px 7px; font-size:11px; line-height:1.4; }
+.notification-history-actions .button { min-height:24px; padding:0 8px; font-size:11px; }
+.notification-history-meta { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:11px; line-height:1.5; }
+.notification-history-error { color:var(--danger); overflow-wrap:anywhere; font-size:11px; line-height:1.6; }
 @container notifications (max-width:420px) { .notification-credentials { grid-template-columns:minmax(0,1fr); } }
 
 .notification-config-actions { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-top:12px; }

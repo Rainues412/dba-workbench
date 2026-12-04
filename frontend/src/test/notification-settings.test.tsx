@@ -1,14 +1,15 @@
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkbenchSettings } from "../components/WorkbenchSettings";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-function harness(options: { failSave?: boolean; available?: boolean; enabled?: boolean; empty?: boolean; secret?: boolean; conflictSave?: boolean; testState?: "pending" | "sent" | "failed" } = {}) {
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+type HistoryRow = { id: number; channel: string; title: string; state: string; attempts: number; draft_test: number; error: string; updated_at?: string };
+function harness(options: { failSave?: boolean; available?: boolean; enabled?: boolean; empty?: boolean; secret?: boolean; conflictSave?: boolean; testState?: "pending" | "sent" | "failed"; rows?: HistoryRow[] } = {}) {
   let settings = { windows_enabled: false, dingtalk_enabled: options.enabled ?? false, notify_time: "09:30", client_id: options.empty ? "" : "test-client", robot_code: options.empty ? "" : "test-robot", user_id: options.empty ? "" : "self-user", secret_set: options.secret ?? false, revision: 1, worker_available: options.available ?? true };
-  let rows: { id: number; channel: string; title: string; state: string; attempts: number; draft_test: number; error: string }[] = [];
+  const rows: HistoryRow[] = options.rows ?? [];
   let conflictSave = options.conflictSave;
   let nextId = 7;
   const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
@@ -26,6 +27,11 @@ function harness(options: { failSave?: boolean; available?: boolean; enabled?: b
       return Response.json(settings);
     }
     if (path === "/api/notifications/deliveries") return Response.json(rows);
+    if (path.startsWith("/api/notifications/deliveries/") && init?.method === "POST") {
+      const row = rows.find((value) => value.id === Number(path.split("/").at(-2)))!;
+      row.state = "pending";
+      return Response.json({ id: row.id, state: row.state });
+    }
     if (path.startsWith("/api/notifications/deliveries/")) return Response.json(rows.find((row) => row.id === Number(path.split("/").at(-1))));
     if (path === "/api/notifications/test") {
       const { channel, configuration } = JSON.parse(String(init?.body));
@@ -82,7 +88,7 @@ it("tests the current draft before saving and places Test immediately left of Sa
 it("does not unlock Save while a test is merely queued", async () => {
   harness(); await fillDing();
   fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
-  expect(await screen.findByText("等待发送")).toBeInTheDocument();
+  expect(await screen.findByText("等待发送", { selector: ".notification-feedback" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeDisabled();
 });
@@ -158,7 +164,7 @@ it("allows Windows testing immediately after its switch is saved", async () => {
   const fetcher = harness(); fireEvent.click(await screen.findByRole("switch", { name: "Windows 通知" }));
   const test = screen.getByRole("button", { name: "测试 Windows 通知" });
   await waitFor(() => expect(test).toBeEnabled()); fireEvent.click(test);
-  expect(await screen.findByText("等待发送")).toBeInTheDocument();
+  expect(await screen.findByText("等待发送", { selector: ".notification-feedback" })).toBeInTheDocument();
   expect(fetcher.mock.calls.some(([path]) => path === "/api/notifications/test")).toBe(true);
 });
 it("keeps tests disabled when the native worker is unavailable", async () => {
@@ -184,4 +190,34 @@ it("directly disables every input and rejects edits while DingTalk is off", asyn
   fireEvent.click(screen.getByRole("switch", { name: "钉钉单聊通知" }));
   expect(clientId).toBeDisabled();
   expect(clientId).toHaveValue("editable-client");
+});
+
+it("shows record counts, local processing time and retries only the selected ordinary failure", async () => {
+  vi.stubEnv("TZ", "Asia/Shanghai");
+  const fetcher = harness({ rows: [
+    { id: 30, title: "数据库巡检报告", channel: "dingtalk", state: "sent", attempts: 1, draft_test: 0, error: "", updated_at: "2025-12-01 01:30:00" },
+    { id: 29, title: "月度归档检查", channel: "windows", state: "failed", attempts: 3, draft_test: 0, error: "模拟系统通知失败", updated_at: "2025-12-01 01:31:00" },
+    { id: 28, title: "通知测试", channel: "dingtalk", state: "failed", attempts: 3, draft_test: 1, error: "模拟钉钉拒绝", updated_at: "2025-12-01 01:32:00" },
+  ] });
+  const summary = await screen.findByText("最近发送记录");
+  await waitFor(() => expect(summary).toHaveTextContent("3 条"));
+  fireEvent.click(summary);
+  const list = screen.getByRole("region", { name: "最近发送记录列表" });
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+  expect(within(list).getByText("数据库巡检报告")).toHaveAttribute("title", "数据库巡检报告");
+  const time = within(list).getByText("2025-12-01 09:30");
+  expect(time).toHaveAttribute("datetime", "2025-12-01T01:30:00.000Z");
+  expect(time).toHaveAttribute("title", expect.stringContaining("最近处理时间"));
+  expect(within(list).getAllByRole("button", { name: "重试" })).toHaveLength(1);
+  fireEvent.click(within(list).getByRole("button", { name: "重试" }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([path]) => path === "/api/notifications/deliveries/29/retry")).toBe(true));
+});
+it("keeps records with missing timestamps readable and only shows errors for failed records", async () => {
+  harness({ rows: [{ id: 1, title: "已取消任务", channel: "windows", state: "skipped", attempts: 0, draft_test: 0, error: "旧错误", updated_at: "invalid" }] });
+  const summary = await screen.findByText("最近发送记录"); fireEvent.click(summary);
+  const list = await screen.findByRole("region", { name: "最近发送记录列表" });
+  expect(within(list).getByText("已取消任务")).toBeInTheDocument();
+  expect(within(list).getByText("已取消")).toBeInTheDocument();
+  expect(within(list).queryByText("旧错误")).not.toBeInTheDocument();
+  expect(list.querySelector("time")).toBeNull();
 });

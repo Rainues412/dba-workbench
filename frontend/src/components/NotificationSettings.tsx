@@ -19,6 +19,22 @@ function stateLabel(d: Delivery) {
     : d.state === "pending" ? "等待发送" : d.state === "sending" ? "正在发送"
     : d.state === "skipped" ? "已取消" : d.attempts < 3 ? "发送失败，等待重试" : "发送失败";
 }
+function deliveryTime(value?: string) {
+  if (!value) return undefined;
+  const timestamp = value.trim().replace(" ", "T");
+  // SQLite CURRENT_TIMESTAMP has no suffix and represents UTC.
+  const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp) ? timestamp : `${timestamp}Z`);
+  if (Number.isNaN(date.getTime())) return undefined;
+  const now = new Date();
+  const today = date.toDateString() === now.toDateString();
+  const monthDay = `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const day = today ? "今天" : date.getFullYear() === now.getFullYear() ? monthDay : `${date.getFullYear()}-${monthDay}`;
+  const clock = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return { iso: date.toISOString(), label: `${day} ${clock}`, full: date.toLocaleString("zh-CN", { hour12: false }) };
+}
+function deliveryTone(state: string) {
+  return state === "sent" ? "status-success" : state === "failed" ? "status-danger" : state === "sending" ? "status-info" : "";
+}
 export function NotificationSettings() {
   const formId = useId();
   const client = useQueryClient();
@@ -146,12 +162,20 @@ export function NotificationSettings() {
     {error && <p className="notification-feedback" role="alert">{error}</p>}
     {testStatus.isError && <p role="alert">无法读取测试结果。<button type="button" className="button" onClick={() => void testStatus.refetch()}>重试</button></p>}
     {testId && !testStatus.isError && <p className="notification-feedback" role={test?.state === "failed" ? "alert" : "status"}>{test ? stateLabel(test) : "等待发送"}{test?.error ? `：${test.error}` : ""}</p>}
-    <details className="notification-history"><summary>最近发送记录</summary>
+    <details className="notification-history"><summary>最近发送记录{history.data && !history.isError && <span className="notification-history-count"> · {history.data.length} 条</span>}</summary>
       {history.isError ? <p role="alert">无法读取发送记录。<button className="button" onClick={() => void history.refetch()}>重试</button></p>
-        : !history.data?.length ? <p className="muted">暂无发送记录</p> : <ul>{history.data.map((d) => <li key={d.id}>
-          <div><strong title={d.title}>{d.title}</strong><span>{d.channel === "windows" ? "Windows" : "钉钉"} · {stateLabel(d)}</span>{d.error && <small>{d.error}</small>}</div>
-          {d.state === "failed" && !d.draft_test && <button className="button" disabled={busy || (d.channel === "dingtalk" && dirty) || !settings.data?.worker_available} onClick={() => void send(d.channel, d.id)}>重试</button>}
-        </li>)}</ul>}
+        : history.isPending ? <p className="muted" role="status">正在读取发送记录…</p>
+        : !history.data?.length ? <p className="muted">暂无发送记录</p> : <div className="notification-history-scroll" role="region" aria-label="最近发送记录列表" tabIndex={0}><ul>{history.data.map((d) => {
+          const time = deliveryTime(d.updated_at);
+          return <li key={d.id}>
+            <div className="notification-history-top"><strong title={d.title}>{d.title}</strong><div className="notification-history-actions">
+              <span className={`badge ${deliveryTone(d.state)}`}>{stateLabel(d)}</span>
+              {d.state === "failed" && !d.draft_test && <button className="button" disabled={busy || (d.channel === "dingtalk" && dirty) || !settings.data?.worker_available} onClick={() => void send(d.channel, d.id)}>重试</button>}
+            </div></div>
+            <div className="notification-history-meta"><span>{d.channel === "windows" ? "Windows" : "钉钉"}</span>{time && <><span aria-hidden="true">·</span><time dateTime={time.iso} title={`最近处理时间：${time.full}`}>{time.label}</time></>}</div>
+            {d.state === "failed" && d.error && <small className="notification-history-error">{d.error}</small>}
+          </li>;
+        })}</ul></div>}
     </details>
   </div>;
 }
