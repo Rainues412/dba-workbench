@@ -6,6 +6,7 @@ mod dashboard;
 mod desktop_db;
 mod libraries;
 mod migrations;
+mod notifications;
 mod native_backups;
 mod native_crypto;
 mod native_files;
@@ -273,6 +274,7 @@ fn main() {
             }
             if native {
                 let runtime=app.state::<native_runtime::NativeRuntime>().0.clone();let path=db_path.clone();
+                notifications::start(app.handle().clone(), db_path.clone());
                 std::thread::spawn(move||loop{
                     std::thread::sleep(std::time::Duration::from_secs(60));
                     let Ok(state)=runtime.lock()else{break;};

@@ -100,10 +100,11 @@ def migrate(db_path: Path) -> None:
         for version, path in _migration_files():
             if version in applied:
                 continue
-            if version == 17 and conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            if version in (17, 18) and conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
                 # A complete SQLite backup includes WAL data and allows restoring
                 # the previous application together with its original database.
-                backup_path = db_path.with_name(db_path.stem + ".before-local-profiles.db")
+                suffix = ".before-local-profiles.db" if version == 17 else ".before-task-notifications.db"
+                backup_path = db_path.with_name(db_path.stem + suffix)
                 if not backup_path.exists():
                     with sqlite3.connect(backup_path) as backup:
                         conn.backup(backup)

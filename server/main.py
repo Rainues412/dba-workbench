@@ -27,7 +27,7 @@ from backend.errors import (error_response, http_exception_handler, unhandled_ex
 from backend.observability import (logger, record_audit, request_id_var)
 from backend.routers import (articles, auth, customers, dashboard, desktop,
                              launcher, resources, scan, scripts, search,
-                             tasks, vault)
+                             tasks, vault, notifications)
 
 BASE_DIR = Path(__file__).parent
 FRONTEND_DIR = BASE_DIR / "frontend_dist"
@@ -194,6 +194,7 @@ app.include_router(dashboard.router, prefix="/api/dashboard", tags=["dashboard"]
 app.include_router(scripts.router, prefix="/api/scripts", tags=["scripts"])
 app.include_router(articles.router, prefix="/api/articles", tags=["articles"])
 app.include_router(tasks.router, prefix="/api/tasks", tags=["tasks"])
+app.include_router(notifications.router, prefix="/api/notifications", tags=["notifications"])
 app.include_router(search.router, prefix="/api/search", tags=["search"])
 app.include_router(customers.router, prefix="/api/customers", tags=["customers"])
 app.include_router(resources.router, prefix="/api/resources", tags=["resources"])

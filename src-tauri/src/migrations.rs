@@ -81,19 +81,19 @@ fn baseline(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-fn backup_before_profiles(conn: &Connection, path: &Path) -> Result<()> {
+fn backup_before_upgrade(conn: &Connection, path: &Path, suffix: &str) -> Result<()> {
     let name = path
         .file_stem()
         .ok_or_else(|| invalid("invalid database path"))?
         .to_string_lossy();
-    let destination = path.with_file_name(format!("{name}.before-local-profiles.db"));
+    let destination = path.with_file_name(format!("{name}.{suffix}.db"));
     if destination.exists() {
         return Ok(());
     }
     // Build a complete SQLite snapshot (including WAL pages), then publish it
     // without replacing any recovery material another process may have created.
     let temporary = path.with_file_name(format!(
-        "{name}.before-local-profiles.{}.tmp",
+        "{name}.{suffix}.{}.tmp",
         uuid::Uuid::new_v4()
     ));
     let result = (|| -> Result<()> {
@@ -137,12 +137,12 @@ pub fn migrate(path: &Path) -> Result<()> {
         if applied.contains(&version) {
             continue;
         }
-        if version == 17
+        if matches!(version, 17 | 18)
             && conn.query_row("SELECT EXISTS(SELECT 1 FROM users)", [], |row| {
                 row.get::<_, bool>(0)
             })?
         {
-            backup_before_profiles(&conn, path)?;
+            backup_before_upgrade(&conn, path, if version == 17 {"before-local-profiles"} else {"before-task-notifications"})?;
         }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Recheck inside the write lock: a second host may have upgraded the DB.

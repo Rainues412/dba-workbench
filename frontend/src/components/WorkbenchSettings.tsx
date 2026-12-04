@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { ArrowUpRight, BookOpenText, Check, Circle, Database, Info, Keyboard, Monitor, Power, Settings, Trash2, X } from "lucide-react";
+import { ArrowUpRight, Bell, BookOpenText, Check, Database, Info, Keyboard, Monitor, Power, Settings, Trash2, X } from "lucide-react";
 import { api, VAULT_LOCKED_EVENT } from "../api/client";
 import { savePreference, usePreference, type Preference } from "../preferences";
 import { MIN_VAULT_MASTER_PASSWORD_LENGTH } from "../vault/masterPassword";
@@ -11,11 +11,14 @@ import { desktopSettingsApi, useDesktopSettings, type DesktopChanges, type Brows
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { VaultBackupRestore } from "./VaultBackupRestore";
+import { NotificationSettings } from "./NotificationSettings";
+import { PreferenceToggle as Toggle } from "./PreferenceToggle";
 
 const sections = [
   ["appearance", "外观与阅读", Monitor, "字号 字体 动画 行号 换行 密度 导航栏位置 菜单 侧栏 左 右 顶部 底部"],
   ["workspace", "工作区", BookOpenText, "脚本 置顶 文档 信息"],
   ["window", "窗口与启动", Power, "开机 自启 静默 窗口 关闭 最小化 托盘 浏览器 独立访问"],
+  ["notifications", "通知", Bell, "任务 提醒 Windows 钉钉 机器人 消息"],
   ["security", "密码库安全", Database, "密码 保险箱 主密码 解锁 锁定 安全 数据位置 备份 恢复 导入"],
   ["shortcuts", "快捷键", Keyboard, "按键 搜索 保存 打开"],
   ["about", "关于", Info, "版本 内容"],
@@ -197,6 +200,7 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
             </section>}
           </>}
         </>}
+        {active === "notifications" && <><h3>通知</h3><NotificationSettings /></>}
         {active === "security" && <><h3>密码库安全</h3>{desktop && <>
           <label className="preference-row"><span><strong>在这台电脑上自动解锁</strong><small>使用此 Windows 账户的人可自动访问保险箱。</small>
             {!unlocked && !auto.data?.enabled && <small>请先使用主密码解锁，再开启此选项。</small>}
@@ -250,9 +254,4 @@ function TogglePreference({ label, detail, name, onUpdate }: PreferenceProps) {
   return <label className="preference-row"><span><strong>{label}</strong>{detail && <small>{detail}</small>}</span>
     <Toggle label={label} checked={value === "true"} onChange={(checked) => onUpdate(name, String(checked))} />
   </label>;
-}
-
-function Toggle({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (enabled: boolean) => void }) {
-  return <span className="preference-switch"><input type="checkbox" role="switch" aria-label={label} checked={checked}
-    disabled={disabled} onChange={(event) => onChange(event.target.checked)} /><Circle fill="currentColor" aria-hidden="true" /></span>;
 }

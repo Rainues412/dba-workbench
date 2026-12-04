@@ -276,6 +276,9 @@ pub(crate) fn dispatch(
     vault_token: &str,
 ) -> Result<Value> {
     match url.path() {
+        path if path.starts_with("/api/notifications/") => {
+            crate::notifications::request(conn, url, method, data, revision)
+        }
         path if path.starts_with("/api/vault/") => {
             crate::native_vault::request(conn, state, user, url, method, data, vault_token)
         }
