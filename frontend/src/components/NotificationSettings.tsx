@@ -118,7 +118,7 @@ export function NotificationSettings() {
         <label htmlFor={`${formId}-time`}>每天提醒时间</label>
         <input id={`${formId}-time`} aria-label="每天提醒时间" type="time" required value={current.notify_time} disabled={busy} onChange={(e) => change("notify_time", e.target.value)} onBlur={() => { if (current.notify_time !== settings.data?.notify_time) void savePreference({ notify_time: current.notify_time }); }} />
       </div>
-      <p className="notification-policy">截止前一天、当天及逾期每天提醒。驻留托盘时发送，当日漏发会补发。</p>
+      <p className="notification-policy">截止前一天、当天及逾期每天提醒，驻留托盘时发送，当日漏发会补发</p>
       <section className="notification-channel" aria-label="Windows 通知设置">
         <div className="notification-channel-heading"><strong>Windows 通知</strong><div className="notification-channel-actions">
           <button type="button" className="button notification-test" aria-label="测试 Windows 通知" disabled={busy || !settings.data?.worker_available || !current.windows_enabled} onClick={() => void send("windows")}>测试</button>
@@ -129,6 +129,7 @@ export function NotificationSettings() {
         <div className="notification-channel-heading"><strong>钉钉单聊通知</strong><div className="notification-channel-actions">
           <PreferenceToggle label="钉钉单聊通知" checked={current.dingtalk_enabled} disabled={busy} onChange={toggleDing} />
         </div></div>
+        <p className="notification-policy">机器人应用需开通 qyapi_robot_sendmsg 权限</p>
         <fieldset className="notification-credentials" aria-label="钉钉应用机器人" disabled={credentialsDisabled} inert={!current.dingtalk_enabled}>
           <label>Client ID<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.client_id} onChange={(e) => change("client_id", e.target.value)} /></label>
           <label>Client Secret<input disabled={credentialsDisabled} type="password" autoComplete="new-password" maxLength={2048} placeholder={settings.data?.secret_set ? "已保存，留空保留" : "填写应用密钥"} value={current.client_secret} onChange={(e) => change("client_secret", e.target.value)} /></label>
