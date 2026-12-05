@@ -42,7 +42,8 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
   const [changing, setChanging] = useState(false);
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [windowBusy, setWindowBusy] = useState(false);
-  const [browserBusy, setBrowserBusy] = useState(false);
+  const [browserPending, setBrowserPending] = useState<"pick" | "open" | "remove" | null>(null);
+  const browserBusy = browserPending !== null;
   const [extraBrowser, setExtraBrowser] = useState<BrowserChoice | null>(null);
   const [componentProgress, setComponentProgress] = useState<{ phase: string; received: number; total?: number | null } | null>(null);
   const visible = sections.filter(([id, label, , terms]) =>
@@ -99,7 +100,7 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
   function updateWindow(name: "auto_start" | "silent_start" | "close_to_tray", enabled: boolean) { return saveWindow({ [name]: enabled }); }
   async function browserAction(action: "pick" | "open" | "remove") {
     if (browserBusy || windowBusy) return;
-    setBrowserBusy(true); setError("");
+    setBrowserPending(action); setError("");
     try {
       if (action === "pick") {
         const picked = await desktopSettingsApi.pickBrowser();
@@ -107,7 +108,7 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
       } else if (action === "open") await desktopSettingsApi.openBrowser();
       else client.setQueryData(["desktop", "settings"], await desktopSettingsApi.removeComponent());
     } catch (cause) { setError(cause instanceof Error ? cause.message : "浏览器操作失败，请重试。"); }
-    finally { setBrowserBusy(false); }
+    finally { setBrowserPending(null); }
   }
   async function setAutoUnlock(enabled: boolean) {
     setAutoBusy(true); setError("");
@@ -186,11 +187,11 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
               {windowSettings.data.browser_enabled && <>
                 <div className="preference-row browser-choice-row"><label htmlFor="workbench-browser">浏览器</label><div className="browser-choice-controls">
                   <select id="workbench-browser" aria-label="打开工作台的浏览器" title={windowSettings.data.browser_path || "系统默认浏览器"} value={windowSettings.data.browser_path ?? ""} disabled={windowBusy || browserBusy}
-                    onChange={(event) => void saveWindow({ browser_path: event.target.value })}>
-                    {browserChoices.map((browser) => <option key={browser.path} value={browser.path}>{browser.name}</option>)}
+                    onChange={(event) => event.target.value === "__pick_browser__" ? void browserAction("pick") : void saveWindow({ browser_path: event.target.value })}>
+                    {browserChoices.map((browser) => <option key={browser.path} value={browser.path}>{browser.path ? browser.name : "系统默认"}</option>)}
+                    <option value="__pick_browser__">其他浏览器…</option>
                   </select>
-                  <button type="button" className="button" aria-label="选择浏览器程序" disabled={windowBusy || browserBusy} onClick={() => void browserAction("pick")}>选择程序</button>
-                  <button type="button" className="button primary browser-open-button" disabled={windowBusy || browserBusy} onClick={() => void browserAction("open")}><ArrowUpRight aria-hidden="true" />{browserBusy ? "处理中…" : "立即打开"}</button>
+                  <button type="button" className="button browser-open-button" aria-busy={browserPending === "open"} disabled={windowBusy || browserBusy} onClick={() => void browserAction("open")}>{browserPending === "open" ? "正在打开…" : "打开工作台"}<ArrowUpRight aria-hidden="true" /></button>
                 </div></div>
                 {browsers.isError && <p role="alert">无法读取浏览器列表。<button type="button" className="button" onClick={() => void browsers.refetch()}>重试</button></p>}
               </>}

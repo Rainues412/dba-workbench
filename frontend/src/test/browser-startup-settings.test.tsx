@@ -6,11 +6,12 @@ import { WorkbenchSettings } from "../components/WorkbenchSettings";
 import type { DesktopSettings } from "../desktopSettings";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-function harness(overrides: Partial<DesktopSettings> = {}, update?: (changes: Record<string, unknown>) => Promise<Response>) {
+function harness(overrides: Partial<DesktopSettings> = {}, update?: (changes: Record<string, unknown>) => Promise<Response>, browserRequest?: (path: string) => Promise<Response>) {
   let settings: DesktopSettings = { auto_start: false, silent_start: false, close_to_tray: true, native_window: true,
     startup_conflict: false, revision: 9, supports_browser_mode: true, browser_enabled: false, browser_path: "", browser_component_ready: false, browser_running: false, ...overrides };
   const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/desktop/browsers") return Response.json([{ name: "系统默认浏览器", path: "" }, { name: "测试浏览器", path: "D:\\Browser\\browser.exe" }]);
+    if (browserRequest && ["/api/desktop/browsers/pick", "/api/desktop/browser/open"].includes(path)) return browserRequest(path);
     if (path === "/api/desktop/settings") {
       if (init?.method === "PUT") {
         const changes = JSON.parse(String(init.body));
@@ -72,6 +73,48 @@ it("saves the selected browser separately from startup and silent options", asyn
   const put = fetcher.mock.calls.find(([, init]) => init?.method === "PUT")!;
   expect(JSON.parse(String(put[1]!.body))).toEqual({ browser_path: "D:\\Browser\\browser.exe" });
   expect(screen.getByRole("switch", { name: "静默启动" })).toBeChecked();
+});
+
+it("chooses a custom browser from the same menu and saves the selected executable", async () => {
+  const fetcher = harness({ browser_enabled: true }, undefined, async () => Response.json({ name: "自选浏览器", path: "D:\\Custom\\browser.exe" }));
+  const select = await screen.findByRole("combobox", { name: "打开工作台的浏览器" });
+  fireEvent.change(select, { target: { value: "__pick_browser__" } });
+  await waitFor(() => expect(select).toHaveValue("D:\\Custom\\browser.exe"));
+  expect(screen.getByRole("option", { name: "自选浏览器" })).toBeInTheDocument();
+  const put = fetcher.mock.calls.find(([, init]) => init?.method === "PUT")!;
+  expect(JSON.parse(String(put[1]!.body))).toEqual({ browser_path: "D:\\Custom\\browser.exe" });
+});
+
+it("keeps the saved browser when the custom executable picker is cancelled", async () => {
+  const fetcher = harness({ browser_enabled: true, browser_path: "D:\\Browser\\browser.exe" }, undefined, async () => Response.json(null));
+  const select = await screen.findByRole("combobox", { name: "打开工作台的浏览器" });
+  await screen.findByRole("option", { name: "测试浏览器" });
+  fireEvent.change(select, { target: { value: "__pick_browser__" } });
+  await waitFor(() => expect(select).toBeEnabled());
+  expect(select).toHaveValue("D:\\Browser\\browser.exe");
+  expect(fetcher.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  expect(screen.getByRole("button", { name: "打开工作台" })).toBeEnabled();
+});
+
+it("shows opening progress, prevents duplicate requests and lets a failed launch be retried", async () => {
+  let finish!: (response: Response) => void;
+  let launches = 0;
+  harness({ browser_enabled: true }, undefined, async () => {
+    launches += 1;
+    return launches === 1 ? new Promise((resolve) => { finish = resolve; }) : Response.json(null);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "打开工作台" }));
+  const pending = await screen.findByRole("button", { name: "正在打开…" });
+  expect(pending).toBeDisabled();
+  expect(pending).toHaveAttribute("aria-busy", "true");
+  fireEvent.click(pending);
+  expect(launches).toBe(1);
+  finish(Response.json({ detail: "浏览器启动失败，请重试。" }, { status: 503 }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("浏览器启动失败，请重试。"));
+  fireEvent.click(screen.getByRole("button", { name: "打开工作台" }));
+  await waitFor(() => expect(launches).toBe(2));
+  await waitFor(() => expect(screen.getByRole("button", { name: "打开工作台" })).toBeEnabled());
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("does not remove a browser component that is still serving the current session", async () => {

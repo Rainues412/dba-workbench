@@ -36,15 +36,12 @@
 .browser-access-settings .preference-row small { max-width:56ch; }
 .browser-access-feedback { margin:10px 0; color:var(--muted); }
 .browser-access-feedback[role=alert] { color:var(--danger); }
-.browser-choice-row { display:grid; gap:10px; padding:16px 0; }
+.browser-choice-row { display:grid; grid-template-columns:minmax(64px,1fr) minmax(0,360px); gap:16px; padding:14px 0; }
 .browser-choice-row > label { margin:0; color:var(--text-strong); font-size:12px; font-weight:600; line-height:1.6; }
-.browser-choice-controls { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; min-width:0; }
-.browser-choice-controls select { width:100%; max-width:100%; min-width:0; height:34px; }
-.browser-choice-controls .button { min-height:34px; height:34px; padding:0 12px; gap:5px; font-size:12px; white-space:nowrap; }
-.browser-choice-controls .button.browser-open-button { background:var(--primary); box-shadow:none; }
+.browser-choice-controls { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; min-width:0; }
+.browser-choice-controls select { width:100%; max-width:100%; min-width:0; height:34px; text-overflow:ellipsis; }
+.browser-choice-controls .button { min-height:34px; height:34px; padding:0 11px; gap:5px; font-size:12px; font-weight:500; white-space:nowrap; }
 .browser-choice-controls .browser-open-button svg { width:14px; height:14px; }
-:root[data-theme="dark"] .browser-choice-controls .browser-open-button,
-:root[data-theme="dark"] .browser-choice-controls .browser-open-button:hover:not(:disabled) { color:var(--bg); }
 .browser-text-action { flex-shrink:0; padding:5px 0; border:0; border-radius:3px; background:transparent; color:var(--muted); font:inherit; font-size:11px; line-height:1.6; white-space:nowrap; cursor:pointer; }
 .browser-text-action:hover:not(:disabled) { color:var(--primary); }
 .browser-text-action:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
@@ -53,7 +50,7 @@
 .browser-component-actions .browser-text-action { display:inline-flex; align-items:center; gap:5px; font-size:12px; }
 .browser-component-actions .browser-text-action:disabled { opacity:.7; }
 .browser-component-actions svg { width:13px; height:13px; }
-@media(max-width:480px) { .browser-choice-controls { grid-template-columns:1fr 1fr; } .browser-choice-controls select { grid-column:1 / -1; } }
+@media(max-width:680px) { .browser-choice-row { grid-template-columns:minmax(0,1fr); gap:10px; } }
 .vault-backup-settings { display:grid; gap:12px; margin-top:20px; container-type:inline-size; }
 .vault-backup-settings > h4,.vault-backup-heading h5 { margin:0; color:var(--text-strong); font-size:14px; font-weight:600; }
 .vault-backup-location { display:grid; gap:12px; padding:12px; border:1px solid var(--border); border-radius:10px; }
