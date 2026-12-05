@@ -149,8 +149,8 @@ export function NotificationSettings() {
         </div></div>
       </section>
       <section className="notification-channel" aria-label="钉钉通知设置">
-        <div className="notification-channel-heading"><strong>钉钉单聊通知</strong><div className="notification-channel-actions">
-          <PreferenceToggle label="钉钉单聊通知" checked={current.dingtalk_enabled} disabled={busy} onChange={toggleDing} />
+        <div className="notification-channel-heading"><strong>钉钉通知</strong><div className="notification-channel-actions">
+          <PreferenceToggle label="钉钉通知" checked={current.dingtalk_enabled} disabled={busy} onChange={toggleDing} />
         </div></div>
         <p className="notification-policy">机器人应用需开通 qyapi_robot_sendmsg、qyapi_get_member_by_mobile 权限</p>
         <fieldset className="notification-credentials" aria-label="钉钉应用机器人" disabled={credentialsDisabled} inert={!current.dingtalk_enabled}>

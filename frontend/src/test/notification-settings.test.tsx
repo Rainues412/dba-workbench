@@ -58,7 +58,7 @@ function harness(options: { failSave?: boolean; available?: boolean; enabled?: b
   return fetcher;
 }
 async function fillDing() {
-  fireEvent.click(await screen.findByRole("switch", { name: "钉钉单聊通知" }));
+  fireEvent.click(await screen.findByRole("switch", { name: "钉钉通知" }));
   fireEvent.change(screen.getByLabelText("Client Secret"), { target: { value: "test-only-secret" } });
 }
 async function passDingTest() {
@@ -72,8 +72,8 @@ it("keeps all DingTalk fields locked until the switch is turned on, including fi
   expect(screen.getByText(/截止前一天、当天及逾期每天提醒/)).toBeInTheDocument();
   for (const label of ["Client ID", "Client Secret", "RobotCode", "接收手机号"]) expect(screen.getByLabelText(label)).toBeDisabled();
   expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("switch", { name: "钉钉单聊通知" }));
-  expect(screen.getByRole("switch", { name: "钉钉单聊通知" })).toBeChecked();
+  fireEvent.click(screen.getByRole("switch", { name: "钉钉通知" }));
+  expect(screen.getByRole("switch", { name: "钉钉通知" })).toBeChecked();
   for (const label of ["Client ID", "Client Secret", "RobotCode", "接收手机号"]) expect(screen.getByLabelText(label)).toBeEnabled();
   expect(puts(fetcher)).toHaveLength(0);
   expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeDisabled();
@@ -144,7 +144,7 @@ it("discards unsaved DingTalk enablement and inputs on close but retains autosav
   expect(await screen.findByLabelText("Client ID")).toHaveValue("test-client");
   expect(screen.getByLabelText("Client ID")).toBeDisabled();
   expect(screen.getByRole("switch", { name: "Windows 通知" })).toBeChecked();
-  expect(screen.getByRole("switch", { name: "钉钉单聊通知" })).not.toBeChecked();
+  expect(screen.getByRole("switch", { name: "钉钉通知" })).not.toBeChecked();
 });
 it("keeps tested inputs retryable after a save failure", async () => {
   harness({ failSave: true, testState: "sent" }); await fillDing(); await passDingTest();
@@ -164,8 +164,8 @@ it("requires a new test after a conflicting save while keeping the draft", async
 });
 it("disables persisted DingTalk immediately and locks the inputs", async () => {
   const fetcher = harness({ enabled: true, secret: true });
-  fireEvent.click(await screen.findByRole("switch", { name: "钉钉单聊通知" }));
-  await waitFor(() => expect(screen.getByRole("switch", { name: "钉钉单聊通知" })).toBeEnabled());
+  fireEvent.click(await screen.findByRole("switch", { name: "钉钉通知" }));
+  await waitFor(() => expect(screen.getByRole("switch", { name: "钉钉通知" })).toBeEnabled());
   expect(screen.getByLabelText("Client ID")).toBeDisabled();
   expect(JSON.parse(String(puts(fetcher)[0][1]?.body))).toEqual({ dingtalk_enabled: false });
 });
@@ -191,12 +191,12 @@ it("directly disables every input and rejects edits while DingTalk is off", asyn
   expect(clientId.closest("fieldset")).toHaveAttribute("inert");
   fireEvent.change(clientId, { target: { value: "blocked-edit" } });
   expect(clientId).toHaveValue("test-client");
-  fireEvent.click(screen.getByRole("switch", { name: "钉钉单聊通知" }));
+  fireEvent.click(screen.getByRole("switch", { name: "钉钉通知" }));
   expect(clientId.closest("fieldset")).not.toHaveAttribute("inert");
   expect((clientId as HTMLInputElement).disabled).toBe(false);
   fireEvent.change(clientId, { target: { value: "editable-client" } });
   expect(clientId).toHaveValue("editable-client");
-  fireEvent.click(screen.getByRole("switch", { name: "钉钉单聊通知" }));
+  fireEvent.click(screen.getByRole("switch", { name: "钉钉通知" }));
   expect(clientId).toBeDisabled();
   expect(clientId).toHaveValue("editable-client");
 });
@@ -233,7 +233,7 @@ it("keeps records with missing timestamps readable and only shows errors for fai
 
 it("binds an initial recipient by phone, tests, and saves without exposing or requiring a manual UserID", async () => {
   const fetcher = harness({ empty: true, testState: "sent" });
-  fireEvent.click(await screen.findByRole("switch", { name: "钉钉单聊通知" }));
+  fireEvent.click(await screen.findByRole("switch", { name: "钉钉通知" }));
   for (const [label, value] of [["Client ID", "test-client"], ["Client Secret", "test-only-secret"], ["RobotCode", "test-robot"], ["接收手机号", "13800000000"]]) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
