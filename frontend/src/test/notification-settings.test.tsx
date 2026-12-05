@@ -70,8 +70,8 @@ async function fillDing() {
   fireEvent.change(screen.getByLabelText("Client Secret"), { target: { value: "test-only-secret" } });
 }
 async function passDingTest() {
-  fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "发送测试消息" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "保存" })).toBeEnabled());
 }
 function puts(fetcher: ReturnType<typeof harness>) { return fetcher.mock.calls.filter(([, init]) => init?.method === "PUT"); }
 it("masks a saved secret and only retrieves it on reveal without changing the draft", async () => {
@@ -84,7 +84,7 @@ it("masks a saved secret and only retrieves it on reveal without changing the dr
   fireEvent.click(screen.getByRole("button", { name: "显示 Client Secret" }));
   await waitFor(() => expect(input).toHaveValue("saved-only-secret"));
   expect(input).toHaveAttribute("type", "text");
-  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   expect(fetcher.mock.calls.find(([path]) => path.endsWith("reveal-secret"))?.[1]).toMatchObject({ method: "POST", headers: expect.any(Headers) });
   fireEvent.click(screen.getByRole("button", { name: "隐藏 Client Secret" }));
   expect(input).toHaveValue("");
@@ -142,23 +142,25 @@ it("keeps all DingTalk fields locked until the switch is turned on, including fi
   expect(await screen.findByLabelText("每天提醒时间")).toHaveValue("09:30");
   expect(screen.getByText(/截止前一天、当天及逾期每天提醒/)).toBeInTheDocument();
   for (const label of ["Client ID", "Client Secret", "RobotCode", "接收手机号"]) expect(screen.getByLabelText(label)).toBeDisabled();
-  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   fireEvent.click(screen.getByRole("switch", { name: "钉钉通知" }));
   await waitFor(() => expect(screen.getByLabelText("Client ID")).toBeEnabled());
   expect(screen.getByRole("switch", { name: "钉钉通知" })).toBeChecked();
   for (const label of ["Client ID", "Client Secret", "RobotCode", "接收手机号"]) expect(screen.getByLabelText(label)).toBeEnabled();
   expect(puts(fetcher)).toHaveLength(1);
-  expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "发送测试消息" })).toBeDisabled();
 });
 it("tests the current draft before saving and places Test immediately left of Save", async () => {
   const fetcher = harness({ testState: "sent" });
   await fillDing();
-  const save = screen.getByRole("button", { name: "保存配置" });
+  const save = screen.getByRole("button", { name: "保存" });
   expect(save).toBeDisabled();
-  const test = screen.getByRole("button", { name: "测试钉钉通知" });
+  const test = screen.getByRole("button", { name: "发送测试消息" });
   expect(test.nextElementSibling).toBe(save);
   expect(save.closest("section")).toHaveAttribute("aria-label", "钉钉通知设置");
   await passDingTest();
+  expect(screen.getByText("测试通过，待保存").closest(".notification-config-actions")).not.toBeNull();
+  expect(document.querySelector(".notification-settings > .notification-feedback")).toBeNull();
   expect(puts(fetcher)).toHaveLength(1);
   const request = fetcher.mock.calls.find(([path]) => path === "/api/notifications/test")!;
   expect(JSON.parse(String(request[1]?.body))).toMatchObject({ channel: "dingtalk", configuration: { client_secret: "test-only-secret" } });
@@ -168,38 +170,38 @@ it("tests the current draft before saving and places Test immediately left of Sa
 });
 it("does not unlock Save while a test is merely queued", async () => {
   harness(); await fillDing();
-  fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
-  expect(await screen.findByText("等待发送", { selector: ".notification-feedback" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "发送测试消息" }));
+  expect(await screen.findByText("等待发送", { selector: ".notification-config-status span" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "发送测试消息" })).toBeDisabled();
 });
 it("invalidates a successful test whenever a DingTalk field changes, even when changed back", async () => {
   harness({ testState: "sent" }); await fillDing(); await passDingTest();
   fireEvent.change(screen.getByLabelText("接收手机号"), { target: { value: "another-user" } });
-  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("接收手机号"), { target: { value: "self-user" } });
-  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 });
 it("retains inputs after a failed DingTalk test and allows another test without saving", async () => {
   harness({ testState: "failed" }); await fillDing();
-  fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
+  fireEvent.click(screen.getByRole("button", { name: "发送测试消息" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("模拟钉钉拒绝");
   expect(screen.getByLabelText("Client Secret")).toHaveValue("test-only-secret");
-  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "发送测试消息" })).toBeEnabled();
 });
 it("autosaves Windows and time without saving or relocking the DingTalk draft", async () => {
   const fetcher = harness({ testState: "sent" }); await fillDing();
   fireEvent.click(screen.getByRole("switch", { name: "Windows 通知" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "测试 Windows 通知" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "发送测试通知" })).toBeEnabled());
   expect(screen.getByLabelText("Client Secret")).toHaveValue("test-only-secret");
   expect(screen.getByLabelText("Client ID")).toBeEnabled();
   expect(screen.queryByRole("button", { name: "重新读取" })).not.toBeInTheDocument();
   expect(JSON.parse(String(puts(fetcher)[1][1]?.body))).toEqual({ windows_enabled: true });
   fireEvent.change(screen.getByLabelText("每天提醒时间"), { target: { value: "10:15" } });
   fireEvent.blur(screen.getByLabelText("每天提醒时间"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeEnabled());
-  await passDingTest(); fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "发送测试消息" })).toBeEnabled());
+  await passDingTest(); fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(screen.getByLabelText("Client Secret")).toHaveValue(""));
   expect(JSON.parse(String(puts(fetcher)[2][1]?.body))).toEqual({ notify_time: "10:15" });
   const body = JSON.parse(String(puts(fetcher)[3][1]?.body));
@@ -210,7 +212,7 @@ it("retains both saved switches on close while discarding unsaved credential inp
   harness(); await fillDing();
   fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "unsaved-client" } });
   fireEvent.click(screen.getByRole("switch", { name: "Windows 通知" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "测试 Windows 通知" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "发送测试通知" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "完成" })); fireEvent.click(screen.getByRole("button", { name: "重新打开" }));
   fireEvent.click(screen.getByRole("button", { name: "通知" }));
   expect(await screen.findByLabelText("Client ID")).toHaveValue("test-client");
@@ -220,19 +222,19 @@ it("retains both saved switches on close while discarding unsaved credential inp
 });
 it("keeps tested inputs retryable after a save failure", async () => {
   harness({ failSave: true, testState: "sent" }); await fillDing(); await passDingTest();
-  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("模拟保存失败");
   expect(screen.getByLabelText("Client Secret")).toHaveValue("test-only-secret");
-  expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
 });
 it("requires a new test after a conflicting save while keeping the draft", async () => {
   harness({ conflictSave: true, testState: "sent" }); await fillDing(); await passDingTest();
-  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("钉钉输入已保留");
   expect(screen.getByLabelText("每天提醒时间")).toHaveValue("11:00");
   expect(screen.getByLabelText("Client Secret")).toHaveValue("test-only-secret");
   expect(screen.getByLabelText("Client Secret")).toBeEnabled();
-  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 });
 it("disables persisted DingTalk immediately and locks the inputs", async () => {
   const fetcher = harness({ enabled: true, secret: true });
@@ -243,7 +245,7 @@ it("disables persisted DingTalk immediately and locks the inputs", async () => {
 });
 it("allows Windows testing immediately after its switch is saved", async () => {
   const fetcher = harness(); fireEvent.click(await screen.findByRole("switch", { name: "Windows 通知" }));
-  const test = screen.getByRole("button", { name: "测试 Windows 通知" });
+  const test = screen.getByRole("button", { name: "发送测试通知" });
   await waitFor(() => expect(test).toBeEnabled()); fireEvent.click(test);
   expect(await screen.findByText("等待发送", { selector: ".notification-feedback" })).toBeInTheDocument();
   expect(fetcher.mock.calls.some(([path]) => path === "/api/notifications/test")).toBe(true);
@@ -251,7 +253,7 @@ it("allows Windows testing immediately after its switch is saved", async () => {
 it("keeps tests disabled when the native worker is unavailable", async () => {
   harness({ available: false }); await fillDing();
   expect(screen.getByRole("alert")).toHaveTextContent("通知后台未运行");
-  expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "发送测试消息" })).toBeDisabled();
 });
 
 it("directly disables every input and rejects edits while DingTalk is off", async () => {
@@ -313,12 +315,12 @@ it("binds an initial recipient by phone, tests, and saves without exposing or re
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
   expect(screen.queryByLabelText("接收人 UserID")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "发送测试消息" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "保存" })).toBeEnabled());
   expect(puts(fetcher)).toHaveLength(1);
   const request = fetcher.mock.calls.find(([path]) => path === "/api/notifications/bind-test")!;
   expect(JSON.parse(String(request[1]?.body))).toEqual({ client_id: "test-client", client_secret: "test-only-secret", robot_code: "test-robot", phone: "13800000000" });
-  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(screen.getByLabelText("Client Secret")).toHaveValue(""));
   expect(screen.getByLabelText("接收手机号")).toHaveValue("13800000000");
   fireEvent.click(screen.getByRole("button", { name: "完成" })); fireEvent.click(screen.getByRole("button", { name: "重新打开" }));
@@ -326,24 +328,24 @@ it("binds an initial recipient by phone, tests, and saves without exposing or re
   expect(await screen.findByLabelText("接收手机号")).toHaveValue("13800000000");
   const saved = JSON.parse(String(puts(fetcher)[1][1]?.body));
   expect(saved).not.toHaveProperty("phone"); expect(saved).not.toHaveProperty("user_id");
-  fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
+  fireEvent.click(screen.getByRole("button", { name: "发送测试消息" }));
   await waitFor(() => expect(fetcher.mock.calls.some(([path]) => path === "/api/notifications/test")).toBe(true));
   expect(fetcher.mock.calls.filter(([path]) => path === "/api/notifications/bind-test")).toHaveLength(1);
 });
 it("keeps the old binding and unsaved phone when a replacement lookup fails", async () => {
   const fetcher = harness({ enabled: true, secret: true, failLookup: true });
   fireEvent.change(await screen.findByLabelText("接收手机号"), { target: { value: "13800000000" } });
-  fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
+  fireEvent.click(screen.getByRole("button", { name: "发送测试消息" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("qyapi_get_member_by_mobile");
   expect(screen.getByLabelText("接收手机号")).toHaveValue("13800000000");
-  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   expect(puts(fetcher)).toHaveLength(0);
 });
 
 it("keeps the saved phone when replacing the recipient fails and the settings are reopened", async () => {
   harness({ enabled: true, secret: true, phone: "13800000000", failLookup: true });
   fireEvent.change(await screen.findByLabelText("接收手机号"), { target: { value: "13900000000" } });
-  fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
+  fireEvent.click(screen.getByRole("button", { name: "发送测试消息" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("查询接收人失败");
   fireEvent.click(screen.getByRole("button", { name: "完成" })); fireEvent.click(screen.getByRole("button", { name: "重新打开" }));
   fireEvent.click(screen.getByRole("button", { name: "通知" }));
