@@ -70,7 +70,7 @@
 .vault-backup-settings .button-row { width:auto; justify-content:flex-start; flex-wrap:wrap; gap:4px; }
 .vault-backup-settings .button-row > .button { flex:0 0 auto; min-height:28px; gap:4px; }
 .vault-backup-settings .button svg { width:14px; height:14px; }
-.vault-backup-toast { position:fixed; z-index:40; inset-block-end:16px; inset-inline:0; margin-inline:auto; display:flex; align-items:center; gap:10px; width:min(354px,calc(100vw - 32px)); min-height:40px; padding:8px 14px; border-radius:10px; color:var(--text-strong); background:var(--surface-raised); box-shadow:0 4px 18px rgb(0 0 0 / .16); font-size:13px; pointer-events:none; }
+.vault-backup-toast { position:absolute; z-index:40; inset-block-end:76px; inset-inline:0; margin-inline:auto; display:flex; align-items:center; gap:10px; width:min(354px,calc(100% - 32px)); min-height:40px; padding:8px 14px; border-radius:10px; color:var(--text-strong); background:var(--surface-raised); box-shadow:0 4px 18px rgb(0 0 0 / .16); font-size:13px; pointer-events:none; }
 .vault-backup-toast-icon { display:grid; place-items:center; width:13px; height:13px; flex:none; border-radius:50%; color:var(--surface-raised); background:var(--success); }
 .vault-backup-status { margin:0; color:var(--muted); font-size:12px; line-height:1.55; }
 .vault-backup-status[role=alert] { color:var(--danger); }

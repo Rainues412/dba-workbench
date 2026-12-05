@@ -70,8 +70,11 @@ def _verify_backup_toast(page, message, screenshot):
     expect(toast).to_have_text(message)
     expect(toast).to_have_attribute("role", "status")
     bounds = toast.bounding_box()
-    assert abs((bounds["x"] + bounds["width"] / 2) - page.viewport_size["width"] / 2) < 2
-    assert abs(page.viewport_size["height"] - bounds["y"] - bounds["height"] - 16) < 2
+    settings = page.get_by_role("dialog", name="设置", exact=True)
+    dialog = settings.bounding_box()
+    assert abs((bounds["x"] + bounds["width"] / 2) - (dialog["x"] + dialog["width"] / 2)) < 2
+    assert abs(dialog["y"] + dialog["height"] - bounds["y"] - bounds["height"] - 76) < 2
+    assert settings.locator(".vault-backup-toast").count() == 1
     toast.screenshot(path=str(screenshot))
     expect(toast).not_to_be_visible(timeout=4000)
 

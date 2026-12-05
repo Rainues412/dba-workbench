@@ -62,6 +62,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
   const listKey = ["vault", "backups", userId];
   const policyKey = ["vault", "backup-settings", userId];
   const selection = useRef(0);
+  const section = useRef<HTMLElement>(null);
   const review = useRef<HTMLParagraphElement>(null);
   const stepFocus = useRef<HTMLInputElement>(null);
   const backupInput = useRef<HTMLInputElement>(null);
@@ -383,7 +384,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
   const name = importing ? selected?.name : operation && "entry" in operation ? operation.entry.filename : undefined;
   const needsLegacyPassword = legacyImport || (operation?.kind === "restore" && /\.json$/i.test(operation.entry.filename));
   const canUseFile = Boolean(profile.data);
-  return <section className="vault-backup-settings" aria-labelledby={contentId}>
+  return <section ref={section} className="vault-backup-settings" aria-labelledby={contentId}>
     <h4 id={contentId}>备份与恢复</h4>
     {policy.data && <div className="vault-backup-location">
       {([
@@ -429,7 +430,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
     {successToast && createPortal(<div className="vault-backup-toast" role="status">
       <span className="vault-backup-toast-icon" aria-hidden="true"><Check size={10} strokeWidth={3} /></span>
       {successToast.message}
-    </div>, document.body)}
+    </div>, section.current?.closest(".workbench-settings") ?? document.body)}
     {sectionError && <p role="alert" className="alert error">{sectionError}</p>}
     {files.isPending && <p role="status" className="vault-backup-status">正在读取备份列表…</p>}
     {files.isError && <p role="alert" className="vault-backup-status">无法读取备份列表。<button type="button" className="button small" onClick={() => void files.refetch()}>重试</button></p>}
