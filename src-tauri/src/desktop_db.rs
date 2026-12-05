@@ -1,4 +1,4 @@
-use std::{path::PathBuf, time::Duration};
+use std::{path::{Path, PathBuf}, time::Duration};
 
 use rusqlite::{
     params, types::ValueRef, Connection, OpenFlags, OptionalExtension, Params, TransactionBehavior,
@@ -233,4 +233,63 @@ pub async fn write_user<T: Send + 'static>(
         tx.commit()?;
         result
     }).await.map_err(|_| CommandError::storage())?
+}
+
+/// Authorize and audit desktop effects without holding SQLite's writer lock
+/// while a child service opens the same database.
+pub async fn external_user<T: Send + 'static>(
+    window: WebviewWindow,
+    workspace: &Workspace,
+    csrf_token: String,
+    change: impl FnOnce(i64) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let token = session_token(&window, workspace)?;
+    let path = workspace.path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        external_change(&path, token.as_deref(), &csrf_token, change)
+    })
+    .await
+    .map_err(|_| CommandError::storage())?
+}
+
+pub(crate) fn external_change<T>(
+    path: &Path,
+    token: Option<&str>,
+    csrf_token: &str,
+    change: impl FnOnce(i64) -> Result<T>,
+) -> Result<T> {
+    let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (actor, result) = match session(&tx, token)? {
+        None => ("local-user".into(), Err(CommandError::unauthorized())),
+        Some((session_id, actor, csrf_hash, user_id)) => {
+            tx.execute(
+                "UPDATE sessions SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now') WHERE id = ?1",
+                [session_id],
+            )?;
+            let result = if csrf_token.is_empty() || hex::encode(Sha256::digest(csrf_token)) != csrf_hash {
+                Err(CommandError::new(403, "Invalid CSRF token"))
+            } else {
+                tx.commit()?;
+                let result = change(user_id);
+                tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                result
+            };
+            (actor, result)
+        }
+    };
+    let outcome = match &result {
+        Ok(_) => "success",
+        Err(error) if matches!(error.status, 401 | 403) => "denied",
+        Err(_) => "failed",
+    };
+    tx.execute(
+        "INSERT INTO audit_events (request_id, actor, action, object_type, object_id, result, source)
+         VALUES (?1, ?2, 'native-request', 'workspace', '', ?3, 'tauri')",
+        params![Uuid::new_v4().to_string(), actor, outcome],
+    )?;
+    tx.commit()?;
+    result
 }

@@ -5,7 +5,6 @@ use crate::{
     native_runtime::RuntimeData,
     native_windows as windows,
 };
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -723,9 +722,7 @@ pub fn browsers() -> Vec<Value> {
     result
 }
 pub fn request(
-    _conn: &Connection,
     state: &mut RuntimeData,
-    _user: i64,
     url: &tauri::Url,
     method: &str,
     body: &Value,
@@ -964,6 +961,65 @@ mod tests {
         assert!(!root.join("escape.exe").exists());
         drop(state);
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn source_browser_enable_and_reopen_release_database_lock() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let python = source.join(".runtime/.venv/Scripts/pythonw.exe");
+        if !python.is_file() {
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("source-browser-lock-{}", uuid::Uuid::new_v4()));
+        let db = home.join("data/workspace.db");
+        crate::migrations::migrate(&db).unwrap();
+        let token = crate::native_runtime::create_session(&db).unwrap();
+        let csrf = "source-browser-test-csrf";
+        let mut conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute("UPDATE sessions SET csrf_hash=?1 WHERE token_hash=?2", rusqlite::params![crypto::digest(csrf), crypto::digest(&token)]).unwrap();
+        let mut state = RuntimeData::new(db.clone()).unwrap();
+        state.settings.source_root = Some(source.into());
+        // The test executable treats the URL as an unmatched test filter.
+        let browser_probe = std::env::current_exe().unwrap();
+        state.settings.selected_browsers.insert(browser_probe.clone());
+        let before = state.settings.read().unwrap();
+        let changes = json!({"browser_enabled":true,"browser_path":browser_probe});
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).unwrap();
+        assert!(state.settings.update(&changes, before["revision"].as_i64(), &mut state.files).is_err());
+        assert!(!state.settings.load().unwrap().browser_enabled);
+        assert!(fs::read_to_string(home.join("data/logs/browser-service.log")).unwrap().contains("database is locked"));
+        tx.rollback().unwrap();
+
+        let settings_url = tauri::Url::parse("http://native.local/api/desktop/settings").unwrap();
+        let enabled = crate::desktop_db::external_change(&db, Some(&token), csrf, |_| {
+            request(&mut state, &settings_url, "PUT", &changes, before["revision"].as_i64())
+        }).unwrap();
+        assert_eq!(enabled["browser_enabled"], true);
+        let client = reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build().unwrap();
+        let launch = tauri::Url::parse(state.settings.browser_url.as_ref().unwrap()).unwrap();
+        let origin = launch.origin().ascii_serialization();
+        assert!(client.get(format!("{origin}/")).send().unwrap().status().is_success());
+        let login = client.post(format!("{origin}/api/auth/desktop"))
+            .header("X-DBA-Desktop-Token", launch.fragment().unwrap().strip_prefix("desktop=").unwrap())
+            .send().unwrap();
+        assert_eq!(login.status(), 204);
+
+        // "Open now" must also restart an exited service outside the writer transaction.
+        state.settings.browser = None;
+        state.settings.browser_url = None;
+        let open_url = tauri::Url::parse("http://native.local/api/desktop/browser/open").unwrap();
+        crate::desktop_db::external_change(&db, Some(&token), csrf, |_| {
+            request(&mut state, &open_url, "POST", &Value::Null, None)
+        }).unwrap();
+        assert!(state.settings.browser_url.is_some());
+        let revision = state.settings.read().unwrap()["revision"].as_i64();
+        crate::desktop_db::external_change(&db, Some(&token), csrf, |_| {
+            request(&mut state, &settings_url, "PUT", &json!({"browser_enabled":false}), revision)
+        }).unwrap();
+        assert!(!state.settings.load().unwrap().browser_enabled);
+        drop(state);
+        drop(conn);
+        // Keep the isolated regression database and service log as verification evidence.
     }
 
     #[test]

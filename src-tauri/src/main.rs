@@ -82,7 +82,7 @@ fn open_workbench(app: &tauri::AppHandle) {
     std::thread::spawn(move || {
         let browser = {
             let runtime = app.state::<native_runtime::NativeRuntime>();
-            let mut state = runtime.0.lock().unwrap();
+            let mut state = runtime.0.blocking_lock();
             let native_runtime::RuntimeData {
                 settings, files, ..
             } = &mut *state;
@@ -208,7 +208,7 @@ fn main() {
             if native {
                 let mut state=native_runtime::RuntimeData::new(db_path.clone()).map_err(|error|io::Error::other(format!("{error:?}")))?;
                 state.settings.app=Some(app.handle().clone());
-                app.manage(native_runtime::NativeRuntime(std::sync::Arc::new(std::sync::Mutex::new(state))));
+                app.manage(native_runtime::NativeRuntime(std::sync::Arc::new(tauri::async_runtime::Mutex::new(state))));
             }
             let origin = url.origin();
             url.set_fragment(Some(&format!("desktop={token}")));
@@ -241,7 +241,7 @@ fn main() {
             tray.build(app)?;
 
             let mut config = app.config().app.windows[0].clone();
-            let native_options=if native {app.state::<native_runtime::NativeRuntime>().0.lock().unwrap().settings.load().unwrap_or_default()}else{native_settings::Options::default()};
+            let native_options=if native {app.state::<native_runtime::NativeRuntime>().0.blocking_lock().settings.load().unwrap_or_default()}else{native_settings::Options::default()};
             config.url = if native{WebviewUrl::CustomProtocol(Url::parse(if native_options.browser_enabled{"dba://localhost/?idle=1"}else{"dba://localhost/"})?)}else{WebviewUrl::External(url)};
             config.visible = false;
             let show_when_ready = if native{!native_options.silent_start||env::args().any(|arg|arg=="--show-window")}else{env::var("DBA_TAURI_SILENT").as_deref() != Ok("1")};
@@ -267,9 +267,9 @@ fn main() {
             if native&&native_options.browser_enabled {
                 let app=app.handle().clone();
                 std::thread::spawn(move||{
-                    let result={let runtime=app.state::<native_runtime::NativeRuntime>();let mut state=runtime.0.lock().unwrap();let native_runtime::RuntimeData{settings,files,..}=&mut *state;
+                    let result={let runtime=app.state::<native_runtime::NativeRuntime>();let mut state=runtime.0.blocking_lock();let native_runtime::RuntimeData{settings,files,..}=&mut *state;
                         settings.ensure_component().and_then(|_|settings.start_service(files)).and_then(|_|{settings.active_browser=true;if show_when_ready{settings.open_browser()}else{Ok(())}})};
-                    if let Err(error)=result{if let Ok(mut state)=app.state::<native_runtime::NativeRuntime>().0.lock(){state.settings.last_error=Some(error.to_string());state.settings.active_browser=false;}show_native(&app);}
+                    if let Err(error)=result{{let runtime=app.state::<native_runtime::NativeRuntime>();let mut state=runtime.0.blocking_lock();state.settings.last_error=Some(error.to_string());state.settings.active_browser=false;}show_native(&app);}
                 });
             }
             if native {
@@ -277,7 +277,7 @@ fn main() {
                 notifications::start(app.handle().clone(), db_path.clone());
                 std::thread::spawn(move||loop{
                     std::thread::sleep(std::time::Duration::from_secs(60));
-                    let Ok(state)=runtime.lock()else{break;};
+                    let state=runtime.blocking_lock();
                     if let Ok(mut conn)=rusqlite::Connection::open(&path){let _=conn.busy_timeout(std::time::Duration::from_secs(5));if let Ok(tx)=conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate){let users=desktop_db::query_rows(&tx,"SELECT p.user_id FROM vault_profiles p JOIN users u ON u.id=p.user_id WHERE u.is_active=1",[]).unwrap_or_default();for user in users {if let Some(user)=user["user_id"].as_i64(){let _=native_backups::scheduled(&tx,&state.root,user,false);}}let _=tx.commit();}}
                 });
             }

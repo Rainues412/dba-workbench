@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tauri::{State, WebviewWindow};
@@ -34,7 +34,7 @@ pub struct RuntimeData {
     pub files: crate::native_files::Files,
     pub settings: crate::native_settings::Settings,
 }
-pub struct NativeRuntime(pub Arc<Mutex<RuntimeData>>);
+pub struct NativeRuntime(pub Arc<tauri::async_runtime::Mutex<RuntimeData>>);
 impl RuntimeData {
     pub fn new(db: PathBuf) -> Result<Self> {
         let root = db.parent().ok_or_else(CommandError::storage)?.to_path_buf();
@@ -237,10 +237,17 @@ pub async fn native_request(
         let resolved=tauri::async_runtime::spawn_blocking(move ||crate::notifications::resolve_binding(prepared)).await.map_err(|_|CommandError::storage())??;
         return desktop_db::write_user(window,&workspace,csrf_token,"notification-bind-test","notification",None,move |conn,_|crate::notifications::enqueue_binding(conn,resolved)).await;
     }
-    let state = runtime.0.clone();
+    // Queue for runtime access before opening a database transaction. Waiting for
+    // a service startup must never leave another request holding SQLite's writer.
+    let mut state = runtime.0.clone().lock_owned().await;
     let read = method_is_read(&method);
+    if !read && url.path().starts_with("/api/desktop/") {
+        return desktop_db::external_user(window, &workspace, csrf_token, move |_| {
+            crate::native_settings::request(&mut state, &url, &method, &data, revision)
+        })
+        .await;
+    }
     let route = move |conn: &Connection, user: i64| {
-        let mut state = state.lock().map_err(|_| CommandError::storage())?;
         dispatch(
             conn,
             &mut state,
@@ -290,7 +297,7 @@ pub(crate) fn dispatch(
         }
         "/api/auth/profile" => profile(conn, user, method, data, revision),
         path if path.starts_with("/api/desktop/") => {
-            crate::native_settings::request(conn, state, user, url, method, data, revision)
+            crate::native_settings::request(state, url, method, data, revision)
         }
         _ => crate::native_files::request(conn, state, user, url, method, data),
     }

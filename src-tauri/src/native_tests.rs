@@ -102,6 +102,37 @@ fn status(error: crate::desktop_db::CommandError) -> i64 {
 }
 
 #[test]
+fn desktop_effects_release_the_writer_and_preserve_security_and_audit() {
+    let f = Fixture::new();
+    let token = native_runtime::create_session(&f.state.db).unwrap();
+    let csrf = "desktop-effect-test-csrf";
+    let conn = Connection::open(&f.state.db).unwrap();
+    conn.execute("UPDATE sessions SET csrf_hash=?1 WHERE token_hash=?2", rusqlite::params![crypto::digest(csrf), crypto::digest(&token)]).unwrap();
+
+    crate::desktop_db::external_change(&f.state.db, Some(&token), csrf, |user| {
+        assert_eq!(user, 1);
+        let mut peer = Connection::open(&f.state.db)?;
+        peer.busy_timeout(std::time::Duration::from_millis(100))?;
+        let tx = peer.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute("INSERT INTO tasks(title) VALUES('child service write')", [])?;
+        tx.commit()?;
+        Ok(())
+    }).unwrap();
+    for (session, csrf, expected) in [(Some("invalid-session"), csrf, 401), (Some(token.as_str()), "invalid-csrf", 403)] {
+        let error = crate::desktop_db::external_change(&f.state.db, session, csrf, |_| -> Result<()> {
+            panic!("unauthorized desktop effect ran")
+        }).unwrap_err();
+        assert_eq!(status(error), expected);
+    }
+    let error = crate::desktop_db::external_change(&f.state.db, Some(&token), csrf, |_| -> Result<()> {
+        Err(crate::desktop_db::CommandError::new(503, "service failed"))
+    }).unwrap_err();
+    assert_eq!(status(error), 503);
+    let outcomes = crate::desktop_db::query_rows(&conn, "SELECT result FROM audit_events WHERE action='native-request' AND source='tauri' ORDER BY id", []).unwrap();
+    assert_eq!(outcomes, json!([{"result":"success"},{"result":"denied"},{"result":"denied"},{"result":"failed"}]).as_array().unwrap().clone());
+}
+
+#[test]
 fn offline_recovery_preserves_items_and_revokes_sessions() {
     let mut f = Fixture::new();
     let (_, key, dek) = f.setup();
