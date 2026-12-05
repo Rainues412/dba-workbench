@@ -36,7 +36,7 @@ function deliveryTime(value?: string) {
 function deliveryTone(state: string) {
   return state === "sent" ? "status-success" : state === "failed" ? "status-danger" : state === "sending" ? "status-info" : "";
 }
-export function NotificationSettings() {
+export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?: () => void }) {
   const formId = useId();
   const client = useQueryClient();
   const settings = useQuery({ queryKey: ["notifications", "settings"], queryFn: ({ signal }) => api<Settings>(`${root}/settings`, { signal }), refetchInterval: 15000 });
@@ -110,7 +110,7 @@ export function NotificationSettings() {
     const result = await settings.refetch();
     if (result.data) {
       const next = result.data;
-      setDraft((value) => value && { ...value, revision: next.revision, windows_enabled: next.windows_enabled, notify_time: next.notify_time });
+      setDraft((value) => value && { ...value, revision: next.revision, windows_enabled: next.windows_enabled, dingtalk_enabled: next.dingtalk_enabled, notify_time: next.notify_time });
       setDingTestId(undefined);
       setError("通知设置已更新，请核对后重试；钉钉输入已保留。");
     }
@@ -151,18 +151,13 @@ export function NotificationSettings() {
     try {
       const next = await api<Settings>(`${root}/settings`, { method: "PUT", revision: current.revision, body: jsonBody(changes) });
       client.setQueryData(["notifications", "settings"], next);
-      setDraft((value) => value && { ...value, windows_enabled: next.windows_enabled, dingtalk_enabled: changes.dingtalk_enabled ?? value.dingtalk_enabled, notify_time: next.notify_time, revision: next.revision });
+      setDraft((value) => value && { ...value, windows_enabled: next.windows_enabled, dingtalk_enabled: next.dingtalk_enabled, notify_time: next.notify_time, revision: next.revision });
+      onPreferenceSaved?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "设置保存失败，请重试。");
       await refreshConflict(cause);
-      if (changes.dingtalk_enabled !== undefined) setDraft((value) => value && { ...value, dingtalk_enabled: settings.data!.dingtalk_enabled });
       if (changes.notify_time !== undefined && !(cause instanceof ApiError && cause.status === 409)) setDraft((value) => value && { ...value, notify_time: settings.data!.notify_time });
     } finally { inFlight.current = false; setBusy(false); }
-  }
-  function toggleDing(enabled: boolean) {
-    change("dingtalk_enabled", enabled); setDingTestId(undefined);
-    const configured = settings.data?.client_id && settings.data.secret_set && settings.data.robot_code && settings.data.user_id;
-    if ((!enabled && settings.data?.dingtalk_enabled) || (enabled && configured && !dirty)) void savePreference({ dingtalk_enabled: enabled });
   }
   return <div className="notification-settings">
     {!settings.data?.worker_available && <p role="alert">通知后台未运行，请启动原生桌面工作台。</p>}
@@ -180,7 +175,7 @@ export function NotificationSettings() {
       </section>
       <section className="notification-channel" aria-label="钉钉通知设置">
         <div className="notification-channel-heading"><strong>钉钉通知</strong><div className="notification-channel-actions">
-          <PreferenceToggle label="钉钉通知" checked={current.dingtalk_enabled} disabled={busy} onChange={toggleDing} />
+          <PreferenceToggle label="钉钉通知" checked={current.dingtalk_enabled} disabled={busy} onChange={(enabled) => void savePreference({ dingtalk_enabled: enabled })} />
         </div></div>
         <p className="notification-policy">机器人应用需开通 qyapi_robot_sendmsg、qyapi_get_member_by_mobile 权限</p>
         <fieldset className="notification-credentials" aria-label="钉钉应用机器人" disabled={credentialsDisabled} inert={!current.dingtalk_enabled}>
@@ -196,7 +191,7 @@ export function NotificationSettings() {
           <button type="button" className="button" aria-label="测试钉钉通知" disabled={busy || dingPending || !settings.data?.worker_available || !current.dingtalk_enabled || !completeDing} onClick={() => void send("dingtalk")}>{lookupPending ? "查询中…" : dingPending ? "测试中…" : binding ? "绑定并测试" : "测试"}</button>
           <button type="submit" className="button primary" disabled={busy || !current.dingtalk_enabled || !dirtyDing || !dingPassed}>保存配置</button>
         </div>
-        {current.dingtalk_enabled && dirtyDing && !dingPassed && <p className="notification-feedback muted">测试成功后保存配置生效。</p>}
+        {current.dingtalk_enabled && (dirtyDing || !settings.data?.secret_set || !settings.data?.user_id) && !dingPassed && <p className="notification-feedback muted">测试成功后保存配置生效。</p>}
       </section>
     </form>
     {error && <p className="notification-feedback" role="alert">{error}</p>}

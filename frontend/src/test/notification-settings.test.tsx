@@ -7,7 +7,7 @@ import { WorkbenchSettings } from "../components/WorkbenchSettings";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 type HistoryRow = { id: number; channel: string; title: string; state: string; attempts: number; draft_test: number; error: string; updated_at?: string };
-function harness(options: { failSave?: boolean; available?: boolean; enabled?: boolean; empty?: boolean; secret?: boolean; conflictSave?: boolean; testState?: "pending" | "sent" | "failed"; rows?: HistoryRow[]; failLookup?: boolean; phone?: string; failReveal?: boolean } = {}) {
+function harness(options: { failSave?: boolean; failPreference?: boolean; available?: boolean; enabled?: boolean; empty?: boolean; secret?: boolean; conflictSave?: boolean; testState?: "pending" | "sent" | "failed"; rows?: HistoryRow[]; failLookup?: boolean; phone?: string; failReveal?: boolean } = {}) {
   let settings = { phone: options.phone ?? "", phone_unavailable: false, windows_enabled: false, dingtalk_enabled: options.enabled ?? false, notify_time: "09:30", client_id: options.empty ? "" : "test-client", robot_code: options.empty ? "" : "test-robot", user_id: options.empty ? "" : "self-user", secret_set: options.secret ?? false, revision: 1, worker_available: options.available ?? true };
   const rows: HistoryRow[] = options.rows ?? [];
   let conflictSave = options.conflictSave;
@@ -20,12 +20,14 @@ function harness(options: { failSave?: boolean; available?: boolean; enabled?: b
       : Response.json({ client_secret: "saved-only-secret" });
     if (path === "/api/notifications/settings") {
       if (init?.method === "PUT") {
-        if (conflictSave) {
+        const patch = JSON.parse(String(init.body));
+        const credentialSave = "client_id" in patch || "client_secret" in patch || "robot_code" in patch || "user_id" in patch;
+        if (conflictSave && credentialSave) {
           conflictSave = false;
           settings = { ...settings, notify_time: "11:00", revision: settings.revision + 1 };
           return Response.json({ detail: "配置已更新" }, { status: 409 });
         }
-        if (options.failSave) return Response.json({ detail: "模拟保存失败" }, { status: 503 });
+        if ((options.failSave && credentialSave) || (options.failPreference && !credentialSave)) return Response.json({ detail: "模拟保存失败" }, { status: 503 });
         const { client_secret, test_delivery_id, ...changes } = JSON.parse(String(init.body));
         settings = { ...settings, ...changes, user_id: recipients.get(test_delivery_id) ?? settings.user_id, phone: phones.get(test_delivery_id) ?? settings.phone, secret_set: Boolean(client_secret) || settings.secret_set, revision: settings.revision + 1 };
       }
@@ -64,6 +66,7 @@ function harness(options: { failSave?: boolean; available?: boolean; enabled?: b
 }
 async function fillDing() {
   fireEvent.click(await screen.findByRole("switch", { name: "钉钉通知" }));
+  await waitFor(() => expect(screen.getByLabelText("Client Secret")).toBeEnabled());
   fireEvent.change(screen.getByLabelText("Client Secret"), { target: { value: "test-only-secret" } });
 }
 async function passDingTest() {
@@ -141,9 +144,10 @@ it("keeps all DingTalk fields locked until the switch is turned on, including fi
   for (const label of ["Client ID", "Client Secret", "RobotCode", "接收手机号"]) expect(screen.getByLabelText(label)).toBeDisabled();
   expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
   fireEvent.click(screen.getByRole("switch", { name: "钉钉通知" }));
+  await waitFor(() => expect(screen.getByLabelText("Client ID")).toBeEnabled());
   expect(screen.getByRole("switch", { name: "钉钉通知" })).toBeChecked();
   for (const label of ["Client ID", "Client Secret", "RobotCode", "接收手机号"]) expect(screen.getByLabelText(label)).toBeEnabled();
-  expect(puts(fetcher)).toHaveLength(0);
+  expect(puts(fetcher)).toHaveLength(1);
   expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeDisabled();
 });
 it("tests the current draft before saving and places Test immediately left of Save", async () => {
@@ -155,12 +159,12 @@ it("tests the current draft before saving and places Test immediately left of Sa
   expect(test.nextElementSibling).toBe(save);
   expect(save.closest("section")).toHaveAttribute("aria-label", "钉钉通知设置");
   await passDingTest();
-  expect(puts(fetcher)).toHaveLength(0);
+  expect(puts(fetcher)).toHaveLength(1);
   const request = fetcher.mock.calls.find(([path]) => path === "/api/notifications/test")!;
   expect(JSON.parse(String(request[1]?.body))).toMatchObject({ channel: "dingtalk", configuration: { client_secret: "test-only-secret" } });
   fireEvent.click(save);
   await waitFor(() => expect(screen.getByLabelText("Client Secret")).toHaveValue(""));
-  expect(JSON.parse(String(puts(fetcher)[0][1]?.body))).toMatchObject({ dingtalk_enabled: true, client_secret: "test-only-secret", test_delivery_id: 7 });
+  expect(JSON.parse(String(puts(fetcher)[1][1]?.body))).toMatchObject({ dingtalk_enabled: true, client_secret: "test-only-secret", test_delivery_id: 7 });
 });
 it("does not unlock Save while a test is merely queued", async () => {
   harness(); await fillDing();
@@ -191,18 +195,18 @@ it("autosaves Windows and time without saving or relocking the DingTalk draft", 
   expect(screen.getByLabelText("Client Secret")).toHaveValue("test-only-secret");
   expect(screen.getByLabelText("Client ID")).toBeEnabled();
   expect(screen.queryByRole("button", { name: "重新读取" })).not.toBeInTheDocument();
-  expect(JSON.parse(String(puts(fetcher)[0][1]?.body))).toEqual({ windows_enabled: true });
+  expect(JSON.parse(String(puts(fetcher)[1][1]?.body))).toEqual({ windows_enabled: true });
   fireEvent.change(screen.getByLabelText("每天提醒时间"), { target: { value: "10:15" } });
   fireEvent.blur(screen.getByLabelText("每天提醒时间"));
   await waitFor(() => expect(screen.getByRole("button", { name: "测试钉钉通知" })).toBeEnabled());
   await passDingTest(); fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
   await waitFor(() => expect(screen.getByLabelText("Client Secret")).toHaveValue(""));
-  expect(JSON.parse(String(puts(fetcher)[1][1]?.body))).toEqual({ notify_time: "10:15" });
-  const body = JSON.parse(String(puts(fetcher)[2][1]?.body));
+  expect(JSON.parse(String(puts(fetcher)[2][1]?.body))).toEqual({ notify_time: "10:15" });
+  const body = JSON.parse(String(puts(fetcher)[3][1]?.body));
   expect(body).not.toHaveProperty("windows_enabled"); expect(body).not.toHaveProperty("notify_time");
-  expect(new Headers(puts(fetcher)[2][1]?.headers).get("If-Match")).toBe("3");
+  expect(new Headers(puts(fetcher)[3][1]?.headers).get("If-Match")).toBe("4");
 });
-it("discards unsaved DingTalk enablement and inputs on close but retains autosaved Windows", async () => {
+it("retains both saved switches on close while discarding unsaved credential inputs", async () => {
   harness(); await fillDing();
   fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "unsaved-client" } });
   fireEvent.click(screen.getByRole("switch", { name: "Windows 通知" }));
@@ -210,9 +214,9 @@ it("discards unsaved DingTalk enablement and inputs on close but retains autosav
   fireEvent.click(screen.getByRole("button", { name: "完成" })); fireEvent.click(screen.getByRole("button", { name: "重新打开" }));
   fireEvent.click(screen.getByRole("button", { name: "通知" }));
   expect(await screen.findByLabelText("Client ID")).toHaveValue("test-client");
-  expect(screen.getByLabelText("Client ID")).toBeDisabled();
+  expect(screen.getByLabelText("Client ID")).toBeEnabled();
   expect(screen.getByRole("switch", { name: "Windows 通知" })).toBeChecked();
-  expect(screen.getByRole("switch", { name: "钉钉通知" })).not.toBeChecked();
+  expect(screen.getByRole("switch", { name: "钉钉通知" })).toBeChecked();
 });
 it("keeps tested inputs retryable after a save failure", async () => {
   harness({ failSave: true, testState: "sent" }); await fillDing(); await passDingTest();
@@ -260,11 +264,13 @@ it("directly disables every input and rejects edits while DingTalk is off", asyn
   fireEvent.change(clientId, { target: { value: "blocked-edit" } });
   expect(clientId).toHaveValue("test-client");
   fireEvent.click(screen.getByRole("switch", { name: "钉钉通知" }));
+  await waitFor(() => expect(clientId).toBeEnabled());
   expect(clientId.closest("fieldset")).not.toHaveAttribute("inert");
   expect((clientId as HTMLInputElement).disabled).toBe(false);
   fireEvent.change(clientId, { target: { value: "editable-client" } });
   expect(clientId).toHaveValue("editable-client");
   fireEvent.click(screen.getByRole("switch", { name: "钉钉通知" }));
+  await waitFor(() => expect(screen.getByRole("switch", { name: "钉钉通知" })).not.toBeChecked());
   expect(clientId).toBeDisabled();
   expect(clientId).toHaveValue("editable-client");
 });
@@ -302,13 +308,14 @@ it("keeps records with missing timestamps readable and only shows errors for fai
 it("binds an initial recipient by phone, tests, and saves without exposing or requiring a manual UserID", async () => {
   const fetcher = harness({ empty: true, testState: "sent" });
   fireEvent.click(await screen.findByRole("switch", { name: "钉钉通知" }));
+  await waitFor(() => expect(screen.getByLabelText("Client ID")).toBeEnabled());
   for (const [label, value] of [["Client ID", "test-client"], ["Client Secret", "test-only-secret"], ["RobotCode", "test-robot"], ["接收手机号", "13800000000"]]) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
   expect(screen.queryByLabelText("接收人 UserID")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled());
-  expect(puts(fetcher)).toHaveLength(0);
+  expect(puts(fetcher)).toHaveLength(1);
   const request = fetcher.mock.calls.find(([path]) => path === "/api/notifications/bind-test")!;
   expect(JSON.parse(String(request[1]?.body))).toEqual({ client_id: "test-client", client_secret: "test-only-secret", robot_code: "test-robot", phone: "13800000000" });
   fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
@@ -317,7 +324,7 @@ it("binds an initial recipient by phone, tests, and saves without exposing or re
   fireEvent.click(screen.getByRole("button", { name: "完成" })); fireEvent.click(screen.getByRole("button", { name: "重新打开" }));
   fireEvent.click(screen.getByRole("button", { name: "通知" }));
   expect(await screen.findByLabelText("接收手机号")).toHaveValue("13800000000");
-  const saved = JSON.parse(String(puts(fetcher)[0][1]?.body));
+  const saved = JSON.parse(String(puts(fetcher)[1][1]?.body));
   expect(saved).not.toHaveProperty("phone"); expect(saved).not.toHaveProperty("user_id");
   fireEvent.click(screen.getByRole("button", { name: "测试钉钉通知" }));
   await waitFor(() => expect(fetcher.mock.calls.some(([path]) => path === "/api/notifications/test")).toBe(true));
@@ -352,4 +359,27 @@ it("immediately reenables a valid saved DingTalk configuration without requiring
   expect(screen.getByRole("switch", { name: "钉钉通知" })).toBeChecked();
   expect(screen.getByLabelText("接收手机号")).toHaveValue("13800000000");
   expect(fetcher.mock.calls.some(([path]) => path === "/api/notifications/bind-test" || path === "/api/notifications/test")).toBe(false);
+});
+
+it("saves a DingTalk switch even while the credential form contains unsaved edits", async () => {
+  const fetcher = harness({ enabled: true, secret: true, phone: "13800000000" });
+  fireEvent.change(await screen.findByLabelText("Client Secret"), { target: { value: "unsaved-secret" } });
+  fireEvent.click(screen.getByRole("switch", { name: "钉钉通知" }));
+  await waitFor(() => expect(screen.getByRole("switch", { name: "钉钉通知" })).not.toBeChecked());
+  fireEvent.click(screen.getByRole("switch", { name: "钉钉通知" }));
+  await waitFor(() => expect(screen.getByLabelText("Client Secret")).toBeEnabled());
+  expect(puts(fetcher).map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ dingtalk_enabled: false }, { dingtalk_enabled: true }]);
+  expect(screen.getByLabelText("Client Secret")).toHaveValue("unsaved-secret");
+  expect(screen.getByText("已保存").closest("footer")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "关闭设置" }));
+  fireEvent.click(screen.getByRole("button", { name: "重新打开" })); fireEvent.click(screen.getByRole("button", { name: "通知" }));
+  expect(await screen.findByRole("switch", { name: "钉钉通知" })).toBeChecked();
+  expect(screen.getByLabelText("Client Secret")).toHaveValue("");
+});
+it("does not claim a switch was saved if the preference write fails", async () => {
+  harness({ failPreference: true });
+  fireEvent.click(await screen.findByRole("switch", { name: "Windows 通知" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("模拟保存失败");
+  expect(screen.getByRole("switch", { name: "Windows 通知" })).not.toBeChecked();
+  expect(screen.queryByText("已保存")).not.toBeInTheDocument();
 });

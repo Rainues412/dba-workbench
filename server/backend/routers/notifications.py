@@ -59,7 +59,7 @@ def read_settings():
         return _settings(conn)
 
 
-def _apply_changes(saved, changes):
+def _apply_changes(saved, changes, require_config=True):
     if "notify_time" in changes:
         if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", changes["notify_time"]):
             raise HTTPException(422, "请选择有效的通知时间。")
@@ -76,6 +76,8 @@ def _apply_changes(saved, changes):
         if key in changes:
             saved[key] = changes[key]
     if changes.get("clear_secret"):
+        if saved["dingtalk_enabled"]:
+            raise HTTPException(422, "请先关闭钉钉通知再清除密钥。")
         saved["secret_dpapi"] = ""
     if secret := changes.get("client_secret"):
         if any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in secret):
@@ -84,7 +86,7 @@ def _apply_changes(saved, changes):
             saved["secret_dpapi"] = base64.urlsafe_b64encode(_dpapi(secret.encode(), True)).rstrip(b"=").decode()
         except OSError:
             raise HTTPException(503, "无法加密钉钉密钥，请在当前 Windows 账户下重试。") from None
-    if saved["dingtalk_enabled"] and not all(saved[k] for k in ("client_id", "secret_dpapi", "robot_code", "user_id")):
+    if require_config and saved["dingtalk_enabled"] and not all(saved[k] for k in ("client_id", "secret_dpapi", "robot_code", "user_id")):
         raise HTTPException(422, "请填写 Client ID、Client Secret、RobotCode 并绑定接收人。")
 
 
@@ -129,7 +131,7 @@ def update_settings(body: Changes, if_match: str | None = Header(None)):
                 tested = {}
         if requires_test and "user_id" not in changes and tested.get("user_id"):
             changes["user_id"] = tested["user_id"]
-        _apply_changes(saved, changes)
+        _apply_changes(saved, changes, require_config=requires_test)
         if requires_test:
             saved["phone_dpapi"] = tested.get("phone_dpapi", saved["phone_dpapi"])
         if requires_test:
@@ -276,8 +278,9 @@ def bind_and_test(body: BindingConfiguration, if_match: str | None = Header(None
 def _require_channel(conn, channel):
     if not _available(conn):
         raise HTTPException(503, "请启动原生桌面工作台并保持托盘运行。")
-    if channel not in {"windows", "dingtalk"} or not _settings(conn)[channel + "_enabled"]:
-        raise HTTPException(422, "请先保存并启用此通知渠道。")
+    settings = _settings(conn)
+    if channel not in {"windows", "dingtalk"} or not settings[channel + "_enabled"] or (channel == "dingtalk" and not all(settings[key] for key in ("client_id", "secret_set", "robot_code", "user_id"))):
+        raise HTTPException(422, "请先完成此通知渠道的配置并开启通知。")
 
 
 @router.post("/test")

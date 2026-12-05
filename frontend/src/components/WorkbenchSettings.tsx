@@ -200,7 +200,7 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
             </section>}
           </>}
         </>}
-        {active === "notifications" && <><h3>通知</h3><NotificationSettings /></>}
+        {active === "notifications" && <><h3>通知</h3><NotificationSettings onPreferenceSaved={markSaved} /></>}
         {active === "security" && <><h3>密码库安全</h3>{desktop && <>
           <label className="preference-row"><span><strong>在这台电脑上自动解锁</strong><small>使用此 Windows 账户的人可自动访问保险箱。</small>
             {!unlocked && !auto.data?.enabled && <small>请先使用主密码解锁，再开启此选项。</small>}

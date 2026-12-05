@@ -66,7 +66,7 @@ def test_notification_secret_reveal_is_explicit_revision_checked_and_not_cached(
 
 
 def test_notification_validation_and_csrf(client):
-    assert save(client, {"dingtalk_enabled": True}).status_code == 422
+    assert save(client, {"dingtalk_enabled": True, "client_id": ""}).status_code == 422
     assert save(client, {"windows_enabled": None}).status_code == 422
     assert save(client, {"windows_enabled": "true"}).status_code == 422
     assert save(client, {"notify_time": "25:00"}).status_code == 422
@@ -399,3 +399,17 @@ def test_enabling_channel_before_daily_time_enqueues_eligible_tasks(client, isol
     assert save(client, {"windows_enabled": True}, 2).status_code == 200
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT channel,state,immediate FROM notification_deliveries").fetchall() == [("windows", "pending", 1)]
+
+
+def test_switch_preferences_save_independently_before_dingtalk_configuration(client, isolated_app):
+    _, path = isolated_app
+    response = save(client, {"dingtalk_enabled": True})
+    assert response.status_code == 200 and response.json()["dingtalk_enabled"]
+    assert not response.json()["secret_set"] and not response.json()["user_id"]
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT dingtalk_enabled FROM notification_settings").fetchone()[0] == 1
+        conn.execute("INSERT INTO notification_worker VALUES(1,?)", (int(time.time()),))
+    assert client.post("/api/notifications/test", json={"channel": "dingtalk"}).status_code == 422
+    response = save(client, {"windows_enabled": True}, 2)
+    assert response.status_code == 200 and response.json()["windows_enabled"] and response.json()["dingtalk_enabled"]
+    assert save(client, {"dingtalk_enabled": False}, 3).status_code == 200
