@@ -149,3 +149,35 @@ def test_task_retention_upgrade_preserves_records_and_only_backfills_undated_com
         for row in after[1:3]:
             assert row[-2] is not None and row[-1] == 2
             assert conn.execute("SELECT julianday(?) > julianday('now', '-1 minute')", (row[-2],)).fetchone()[0]
+
+
+def test_legacy_baseline_waits_for_peer_and_does_not_reset_newer_version(tmp_path):
+    import threading
+    path = tmp_path / "concurrent-baseline.db"
+    files = migration_module._migration_files()
+    blocker = sqlite3.connect(path)
+    blocker.executescript(files[0][1].read_text(encoding="utf-8"))
+    blocker.executescript("BEGIN IMMEDIATE;\n" + files[1][1].read_text(encoding="utf-8") + "\nINSERT INTO schema_migrations(version,name) VALUES(1,'initial'),(2,'peer');\nPRAGMA user_version=2;")
+    started = threading.Event()
+    errors = []
+    def worker():
+        with sqlite3.connect(path, timeout=5) as conn:
+            def trace(sql):
+                if sql.startswith("BEGIN IMMEDIATE") or sql.startswith("CREATE TABLE IF NOT EXISTS schema_migrations"):
+                    started.set()
+            conn.set_trace_callback(trace)
+            try:
+                migration_module._baseline_legacy_database(conn)
+            except Exception as error:
+                errors.append(error)
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        assert started.wait(2)
+    finally:
+        blocker.commit()
+        thread.join(timeout=5)
+    assert not thread.is_alive() and not errors
+    assert blocker.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert blocker.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall() == [(1,), (2,)]
+    blocker.close()

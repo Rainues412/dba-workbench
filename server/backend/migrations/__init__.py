@@ -52,35 +52,36 @@ def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
 
 
 def _baseline_legacy_database(conn: sqlite3.Connection) -> None:
-    if "schema_migrations" in _tables(conn):
-        recorded = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
-        if recorded:
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if "schema_migrations" in _tables(conn):
+            recorded = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
+            if recorded:
+                return
+        application_tables = _tables(conn) - {"schema_migrations"}
+        if not application_tables:
             return
-    application_tables = _tables(conn) - {"schema_migrations"}
-    if not application_tables:
-        return
-    if not LEGACY_TABLES.issubset(application_tables):
-        missing = sorted(LEGACY_TABLES - application_tables)
-        raise RuntimeError(
-            "database cannot be baselined; missing legacy tables: " + ", ".join(missing)
-        )
-    for table, required in LEGACY_COLUMNS.items():
-        missing = required - _columns(conn, table)
-        if missing:
+        if not LEGACY_TABLES.issubset(application_tables):
+            missing = sorted(LEGACY_TABLES - application_tables)
             raise RuntimeError(
-                f"database cannot be baselined; {table} is missing columns: "
-                + ", ".join(sorted(missing))
+                "database cannot be baselined; missing legacy tables: " + ", ".join(missing)
             )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS schema_migrations "
-        "(version INTEGER PRIMARY KEY, name TEXT NOT NULL, "
-        "applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
-    )
-    conn.execute(
-        "INSERT OR IGNORE INTO schema_migrations(version, name) VALUES(1, 'initial')"
-    )
-    conn.execute("PRAGMA user_version = 1")
-    conn.commit()
+        for table, required in LEGACY_COLUMNS.items():
+            missing = required - _columns(conn, table)
+            if missing:
+                raise RuntimeError(
+                    f"database cannot be baselined; {table} is missing columns: "
+                    + ", ".join(sorted(missing))
+                )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations "
+            "(version INTEGER PRIMARY KEY, name TEXT NOT NULL, "
+            "applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, name) VALUES(1, 'initial')"
+        )
+        conn.execute("PRAGMA user_version = 1")
 
 
 def _applied_versions(conn: sqlite3.Connection) -> set[int]:
@@ -100,10 +101,10 @@ def migrate(db_path: Path) -> None:
         for version, path in _migration_files():
             if version in applied:
                 continue
-            if version in (17, 18, 19, 20) and conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            if version in (17, 18, 19, 20, 21, 22) and conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
                 # A complete SQLite backup includes WAL data and allows restoring
                 # the previous application together with its original database.
-                suffix = {17: ".before-local-profiles.db", 18: ".before-task-notifications.db", 19: ".before-notification-recheck.db", 20: ".before-notification-draft-tests.db"}[version]
+                suffix = {17: ".before-local-profiles.db", 18: ".before-task-notifications.db", 19: ".before-notification-recheck.db", 20: ".before-notification-draft-tests.db", 21: ".before-notification-phone-display.db", 22: ".before-notification-settings-recheck.db"}[version]
                 backup_path = db_path.with_name(db_path.stem + suffix)
                 if not backup_path.exists():
                     with sqlite3.connect(backup_path) as backup:

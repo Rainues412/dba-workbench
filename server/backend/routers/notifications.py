@@ -39,6 +39,13 @@ def _settings(conn):
     result = dict(conn.execute("SELECT * FROM notification_settings WHERE id=1").fetchone())
     result.pop("id")
     result["secret_set"] = bool(result.pop("secret_dpapi"))
+    encoded_phone = result.pop("phone_dpapi")
+    try:
+        result["phone"] = _decrypt_secret(encoded_phone).decode() if encoded_phone else ""
+        result["phone_unavailable"] = False
+    except (ValueError, OSError):
+        result["phone"] = ""
+        result["phone_unavailable"] = True
     result["windows_enabled"] = bool(result["windows_enabled"])
     result["dingtalk_enabled"] = bool(result["dingtalk_enabled"])
     result["worker_available"] = _available(conn)
@@ -94,7 +101,7 @@ def update_settings(body: Changes, if_match: str | None = Header(None)):
         saved = dict(conn.execute("SELECT * FROM notification_settings WHERE id=1").fetchone())
         if saved["revision"] != revision:
             raise HTTPException(409, "通知设置已更新，请重新读取。")
-        requires_test = changes.get("dingtalk_enabled") is True or any(k in changes for k in ("client_id", "client_secret", "robot_code", "user_id"))
+        requires_test = any(k in changes for k in ("client_id", "client_secret", "robot_code", "user_id"))
         tested = {}
         if requires_test:
             proof = conn.execute("""SELECT draft_config FROM notification_deliveries WHERE id=? AND draft_test=1
@@ -107,6 +114,8 @@ def update_settings(body: Changes, if_match: str | None = Header(None)):
             changes["user_id"] = tested["user_id"]
         _apply_changes(saved, changes)
         if requires_test:
+            saved["phone_dpapi"] = tested.get("phone_dpapi", saved["phone_dpapi"])
+        if requires_test:
             try:
                 same_fields = all(saved[k] == tested.get(k) for k in ("client_id", "robot_code", "user_id"))
                 same_secret = same_fields and _decrypt_secret(saved["secret_dpapi"]) == _decrypt_secret(tested["secret_dpapi"])
@@ -116,7 +125,7 @@ def update_settings(body: Changes, if_match: str | None = Header(None)):
                 raise HTTPException(422, "请先测试当前钉钉配置，测试成功后再保存。")
         changed = conn.execute("""UPDATE notification_settings SET windows_enabled=:windows_enabled,
             dingtalk_enabled=:dingtalk_enabled,client_id=:client_id,secret_dpapi=:secret_dpapi,
-            robot_code=:robot_code,user_id=:user_id,notify_time=:notify_time,revision=revision+1 WHERE id=1 AND revision=:revision""", saved)
+            robot_code=:robot_code,user_id=:user_id,notify_time=:notify_time,phone_dpapi=:phone_dpapi,revision=revision+1 WHERE id=1 AND revision=:revision""", saved)
         if changed.rowcount != 1:
             raise HTTPException(409, "通知设置已更新，请重新读取。")
         if requires_test:
@@ -233,6 +242,10 @@ def bind_and_test(body: BindingConfiguration, if_match: str | None = Header(None
         _apply_changes(candidate, {**body.model_dump(exclude={"phone"}), "dingtalk_enabled": True, "user_id": "pending-lookup"})
     # Phone and access token stay in this request only; no transaction is held over network I/O.
     candidate["user_id"] = _lookup_user_id(candidate, phone)
+    try:
+        candidate["phone_dpapi"] = base64.urlsafe_b64encode(_dpapi(phone.encode(), True)).rstrip(b"=").decode()
+    except OSError:
+        raise HTTPException(503, "无法加密绑定手机号，请在当前 Windows 账户下重试。") from None
     with get_db_ctx() as conn:
         if conn.execute("SELECT revision FROM notification_settings WHERE id=1").fetchone()[0] != revision:
             raise HTTPException(409, "通知设置已更新，请核对后重试。")

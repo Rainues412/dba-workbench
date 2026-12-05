@@ -30,10 +30,11 @@ fn versions(conn: &Connection) -> Result<BTreeSet<i64>> {
 }
 
 fn baseline(conn: &mut Connection) -> Result<()> {
-    if !versions(conn)?.is_empty() {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !versions(&tx)?.is_empty() {
         return Ok(());
     }
-    let existing = tables(conn)?;
+    let existing = tables(&tx)?;
     if existing.iter().all(|name| name == "schema_migrations") {
         return Ok(());
     }
@@ -63,7 +64,7 @@ fn baseline(conn: &mut Connection) -> Result<()> {
         ("scripts", &["file_path", "wb_type", "revision"][..]),
         ("tasks", &["revision"][..]),
     ] {
-        let columns: BTreeSet<String> = conn
+        let columns: BTreeSet<String> = tx
             .prepare(&format!("PRAGMA table_info(\"{table}\")"))?
             .query_map([], |row| row.get(1))?
             .collect::<rusqlite::Result<_>>()?;
@@ -73,7 +74,6 @@ fn baseline(conn: &mut Connection) -> Result<()> {
             )));
         }
     }
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL,
         applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         INSERT INTO schema_migrations(version, name) VALUES(1, 'initial'); PRAGMA user_version = 1;")?;
@@ -137,7 +137,7 @@ pub fn migrate(path: &Path) -> Result<()> {
         if applied.contains(&version) {
             continue;
         }
-        if matches!(version, 17 | 18 | 19 | 20)
+        if matches!(version, 17 | 18 | 19 | 20 | 21 | 22)
             && conn.query_row("SELECT EXISTS(SELECT 1 FROM users)", [], |row| {
                 row.get::<_, bool>(0)
             })?
@@ -146,7 +146,9 @@ pub fn migrate(path: &Path) -> Result<()> {
                 17 => "before-local-profiles",
                 18 => "before-task-notifications",
                 19 => "before-notification-recheck",
-                _ => "before-notification-draft-tests",
+                20 => "before-notification-draft-tests",
+                21 => "before-notification-phone-display",
+                _ => "before-notification-settings-recheck",
             };
             backup_before_upgrade(&conn, path, suffix)?;
         }
@@ -333,6 +335,39 @@ mod tests {
         fs::write(&backup, b"previous recovery material").unwrap();
         migrate(&db.0).unwrap();
         assert_eq!(fs::read(backup).unwrap(), b"previous recovery material");
+    }
+    #[test]
+    fn baseline_waits_for_peer_and_keeps_newer_history() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static WAITING: AtomicBool = AtomicBool::new(false);
+        WAITING.store(false, Ordering::SeqCst);
+        let db = Database::new();
+        let mut blocker = Connection::open(&db.0).unwrap();
+        blocker.execute_batch(MIGRATIONS[0].2).unwrap();
+        let tx = blocker.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        tx.execute("INSERT INTO schema_migrations(version,name) VALUES(1,'initial')", []).unwrap();
+        tx.execute_batch(MIGRATIONS[1].2).unwrap();
+        tx.execute("INSERT INTO schema_migrations(version,name) VALUES(2,'peer')", []).unwrap();
+        tx.pragma_update(None, "user_version", 2).unwrap();
+        let path = db.0.clone();
+        let worker = std::thread::spawn(move || {
+            let mut conn = Connection::open(path).unwrap();
+            conn.busy_handler(Some(|_| {
+                WAITING.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(1));
+                true
+            })).unwrap();
+            baseline(&mut conn).map_err(|error| error.to_string())
+        });
+        for _ in 0..2000 {
+            if WAITING.load(Ordering::SeqCst) { break; }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(WAITING.load(Ordering::SeqCst), "baseline did not wait for the peer transaction");
+        tx.commit().unwrap();
+        worker.join().unwrap().unwrap();
+        assert_eq!(versions(&blocker).unwrap(), [1, 2].into_iter().collect());
+        assert_eq!(blocker.pragma_query_value::<i64, _>(None, "user_version", |row| row.get(0)).unwrap(), 2);
     }
     #[test]
     fn concurrent_hosts_apply_each_migration_once() {

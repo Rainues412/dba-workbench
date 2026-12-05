@@ -5,14 +5,14 @@ import { PreferenceToggle } from "./PreferenceToggle";
 
 type Settings = {
   windows_enabled: boolean; dingtalk_enabled: boolean; notify_time: string; client_id: string; robot_code: string;
-  user_id: string; secret_set: boolean; revision: number; worker_available: boolean;
+  user_id: string; phone: string; phone_unavailable?: boolean; secret_set: boolean; revision: number; worker_available: boolean;
 };
 type Draft = Pick<Settings, "windows_enabled" | "dingtalk_enabled" | "notify_time" | "client_id" | "robot_code" | "revision"> & { client_secret: string; phone: string };
 type Delivery = { id: number; title: string; channel: "windows" | "dingtalk"; state: string; error: string; attempts: number; draft_test: number; updated_at: string };
 const root = "/api/notifications";
 function draftOf(s: Settings): Draft {
   return { windows_enabled: s.windows_enabled, dingtalk_enabled: s.dingtalk_enabled, notify_time: s.notify_time, client_id: s.client_id,
-    robot_code: s.robot_code, phone: "", revision: s.revision, client_secret: "" };
+    robot_code: s.robot_code, phone: s.phone ?? "", revision: s.revision, client_secret: "" };
 }
 function stateLabel(d: Delivery) {
   return d.state === "sent" ? d.channel === "windows" ? "已提交 Windows" : "钉钉已受理"
@@ -62,12 +62,12 @@ export function NotificationSettings() {
   if (settings.isError || !draft) return <p role="alert">无法读取通知设置。<button className="button" onClick={() => void settings.refetch()}>重试</button></p>;
   const current = draft;
   const credentialsDisabled = busy || !current.dingtalk_enabled;
-  const dirty = Boolean(settings.data && (current.client_id !== settings.data.client_id || current.robot_code !== settings.data.robot_code || current.phone || current.client_secret));
+  const dirty = Boolean(settings.data && (current.client_id !== settings.data.client_id || current.robot_code !== settings.data.robot_code || current.phone.trim() !== (settings.data.phone ?? "") || current.client_secret));
   const dirtyDing = dirty || current.dingtalk_enabled !== settings.data?.dingtalk_enabled;
   const test = testStatus.data;
   const dingPassed = dingTestId !== undefined && dingStatus.data?.state === "sent";
   const dingPending = dingTestId !== undefined && !dingStatus.isError && (!dingStatus.data || ["pending", "sending"].includes(dingStatus.data.state));
-  const binding = Boolean(current.phone.trim()) || !settings.data?.user_id || current.client_id.trim() !== settings.data?.client_id;
+  const binding = current.phone.trim() !== (settings.data?.phone ?? "") || !settings.data?.user_id || current.client_id.trim() !== settings.data?.client_id;
   const recipientReady = binding ? /^\+?[0-9]{7,20}$/.test(current.phone.trim()) : current.client_id.trim() === settings.data?.client_id;
   const completeDing = Boolean(current.client_id.trim() && current.robot_code.trim() && recipientReady && (current.client_secret || (settings.data?.secret_set && current.client_id.trim() === settings.data.client_id)));
   function change<K extends keyof Draft>(key: K, value: Draft[K]) {
@@ -132,7 +132,8 @@ export function NotificationSettings() {
   }
   function toggleDing(enabled: boolean) {
     change("dingtalk_enabled", enabled); setDingTestId(undefined);
-    if (!enabled && settings.data?.dingtalk_enabled) void savePreference({ dingtalk_enabled: false });
+    const configured = settings.data?.client_id && settings.data.secret_set && settings.data.robot_code && settings.data.user_id;
+    if ((!enabled && settings.data?.dingtalk_enabled) || (enabled && configured && !dirty)) void savePreference({ dingtalk_enabled: enabled });
   }
   return <div className="notification-settings">
     {!settings.data?.worker_available && <p role="alert">通知后台未运行，请启动原生桌面工作台。</p>}
@@ -157,7 +158,7 @@ export function NotificationSettings() {
           <label>Client ID<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.client_id} onChange={(e) => change("client_id", e.target.value)} /></label>
           <label>Client Secret<input disabled={credentialsDisabled} type="password" autoComplete="new-password" maxLength={2048} placeholder={settings.data?.secret_set ? "已保存，留空保留" : "填写应用密钥"} value={current.client_secret} onChange={(e) => change("client_secret", e.target.value)} /></label>
           <label>RobotCode<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.robot_code} onChange={(e) => change("robot_code", e.target.value)} /></label>
-          <label>接收手机号<input disabled={credentialsDisabled} type="tel" autoComplete="off" maxLength={32} placeholder={settings.data?.user_id ? "已绑定，输入新手机号更换" : "填写接收手机号"} value={current.phone} onChange={(e) => change("phone", e.target.value)} /></label>
+          <label>接收手机号<input disabled={credentialsDisabled} type="tel" autoComplete="off" maxLength={32} placeholder={settings.data?.phone_unavailable ? "手机号无法解密，请重新填写" : settings.data?.user_id ? "已绑定，填写手机号可补全或更换" : "填写接收手机号"} value={current.phone} onChange={(e) => change("phone", e.target.value)} /></label>
         </fieldset>
         <div className="notification-config-actions"><span className="notification-save-status" role="status">{saved ? "已保存" : ""}</span>
           <button type="button" className="button" aria-label="测试钉钉通知" disabled={busy || dingPending || !settings.data?.worker_available || !current.dingtalk_enabled || !completeDing} onClick={() => void send("dingtalk")}>{lookupPending ? "查询中…" : dingPending ? "测试中…" : binding ? "绑定并测试" : "测试"}</button>

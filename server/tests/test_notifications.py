@@ -54,7 +54,7 @@ def test_notification_validation_and_csrf(client):
     assert save(client, {"notify_time": "10:15"}).json()["notify_time"] == "10:15"
 
 
-def test_time_change_enqueues_immediate_reminders_without_repeating_sent_jobs(client, isolated_app):
+def test_time_change_requeues_eligible_sent_jobs_immediately(client, isolated_app):
     _, path = isolated_app
     save(client, {"windows_enabled": True})
     with sqlite3.connect(path) as conn:
@@ -70,7 +70,7 @@ def test_time_change_enqueues_immediate_reminders_without_repeating_sent_jobs(cl
     assert save(client, {"notify_time": "23:58"}, 3).status_code == 200
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT count(*) FROM notification_deliveries").fetchone()[0] == 3
-        assert conn.execute("SELECT count(*) FROM notification_deliveries WHERE state='sent'").fetchone()[0] == 3
+        assert conn.execute("SELECT count(*) FROM notification_deliveries WHERE state='pending' AND immediate=1 AND attempts=0").fetchone()[0] == 3
 
 
 def test_notification_upgrade_keeps_existing_tasks_and_rollback_database(tmp_path, monkeypatch):
@@ -202,7 +202,7 @@ def test_dingtalk_test_receipt_rejects_expired_or_changed_secret(client, isolate
     assert client.get("/api/notifications/settings").json()["revision"] == 1
 
 
-def test_phone_binding_only_saves_resolved_user_after_success_and_never_persists_phone(client, isolated_app, monkeypatch):
+def test_phone_binding_saves_resolved_user_and_encrypted_phone_after_success(client, isolated_app, monkeypatch):
     from backend.routers import notifications
     _, path = isolated_app
     phone = "13800000000"
@@ -234,7 +234,13 @@ def test_phone_binding_only_saves_resolved_user_after_success_and_never_persists
     response = save(client, {**config, "dingtalk_enabled": True, "test_delivery_id": delivery_id})
     assert response.status_code == 200, response.text
     assert response.json()["user_id"] == "resolved-user" and response.json()["dingtalk_enabled"]
-    assert phone not in response.text and "phone-secret" not in response.text
+    assert response.json()["phone"] == phone and "phone-secret" not in response.text
+    assert "phone_dpapi" not in response.json()
+    assert client.get("/api/notifications/settings").json()["phone"] == phone
+    with sqlite3.connect(path) as conn:
+        assert phone not in "\n".join(conn.iterdump())
+        encoded = conn.execute("SELECT phone_dpapi FROM notification_settings").fetchone()[0]
+        assert _dpapi(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)), False).decode() == phone
     assert client.post("/api/notifications/test", json={"channel": "dingtalk"}).status_code == 200
     assert len(calls) == 2  # Saved recipient tests and scheduled sends do not look up the phone again.
 
@@ -284,3 +290,90 @@ def test_binding_rejects_concurrent_setting_change_and_sanitizes_remote_error(cl
     detail = error.value.detail
     assert "qyapi_get_member_by_mobile" in detail and "60011" in detail
     assert all(value not in detail for value in ("13800000000", "phone-secret", "lookup-token"))
+
+
+def test_phone_display_upgrade_keeps_old_binding_and_creates_schema20_backup(tmp_path, monkeypatch):
+    import backend.migrations as migrations
+    path = tmp_path / "before-phone-display.db"
+    files = migrations._migration_files()
+    with monkeypatch.context() as patch:
+        patch.setattr(migrations, "_migration_files", lambda: files[:20])
+        migrations.migrate(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO users(username,password_hash) VALUES('local-owner','!')")
+        conn.execute("UPDATE notification_settings SET user_id='saved-user',revision=7")
+    migrations.migrate(path)
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT user_id,revision,phone_dpapi FROM notification_settings").fetchone() == ("saved-user", 7, "")
+    with sqlite3.connect(path.with_name("before-phone-display.before-notification-phone-display.db")) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 20
+        assert conn.execute("SELECT user_id,revision FROM notification_settings").fetchone() == ("saved-user", 7)
+        assert "phone_dpapi" not in [row[1] for row in conn.execute("PRAGMA table_info(notification_settings)")]
+
+
+def test_unreadable_phone_does_not_block_other_notification_settings(client, isolated_app):
+    _, path = isolated_app
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE notification_settings SET phone_dpapi='invalid-encrypted-phone'")
+    settings = client.get("/api/notifications/settings")
+    assert settings.status_code == 200
+    assert settings.json()["phone"] == "" and settings.json()["phone_unavailable"]
+    assert "phone_dpapi" not in settings.json() and "invalid-encrypted-phone" not in settings.text
+
+
+def test_reenabled_channels_resend_only_their_own_eligible_tasks(client, isolated_app):
+    _, path = isolated_app
+    config = {"client_id": "test-client", "client_secret": "test-secret", "robot_code": "test-robot", "user_id": "self-user"}
+    receipt = simulate_accepted_draft(client, path, config)
+    assert save(client, {**config, "windows_enabled": True, "dingtalk_enabled": True, "notify_time": "23:59", "test_delivery_id": receipt}).status_code == 200
+    with sqlite3.connect(path) as conn:
+        task_id = conn.execute("INSERT INTO tasks(title,due_date,status) VALUES('eligible',date('now','localtime'),'待处理')").lastrowid
+        conn.execute("INSERT INTO tasks(title,due_date,status) VALUES('complete',date('now','localtime'),'已完成')")
+        conn.execute("INSERT INTO tasks(title,due_date,status) VALUES('future',date('now','localtime','+2 days'),'待处理')")
+        for channel in ("windows", "dingtalk"):
+            conn.execute("INSERT INTO notification_deliveries(task_id,reminder_version,channel,state,attempts) VALUES(?,1,?,'sent',1)", (task_id, channel))
+    assert save(client, {"windows_enabled": False}, 2).status_code == 200
+    assert save(client, {"windows_enabled": True}, 3).status_code == 200
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT channel,state,immediate FROM notification_deliveries WHERE task_id IS NOT NULL ORDER BY channel").fetchall() == [("dingtalk", "sent", 0), ("windows", "pending", 1)]
+        conn.execute("UPDATE notification_deliveries SET state='sent' WHERE task_id IS NOT NULL")
+    assert save(client, {"dingtalk_enabled": False}, 4).status_code == 200
+    # A tested saved configuration can be re-enabled without another test or phone lookup.
+    assert save(client, {"dingtalk_enabled": True}, 5).status_code == 200
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT channel,state FROM notification_deliveries WHERE task_id IS NOT NULL ORDER BY channel").fetchall() == [("dingtalk", "pending"), ("windows", "sent")]
+        conn.execute("UPDATE notification_deliveries SET state='sent' WHERE task_id IS NOT NULL")
+    assert save(client, {"notify_time": "23:58"}, 6).status_code == 200
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT count(*) FROM notification_deliveries WHERE task_id IS NOT NULL AND state='pending' AND immediate=1").fetchone()[0] == 2
+        conn.execute("UPDATE notification_deliveries SET state='sent' WHERE task_id IS NOT NULL")
+    assert save(client, {"windows_enabled": False}, 7).status_code == 200
+    assert save(client, {"notify_time": "23:57"}, 8).status_code == 200
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT channel,state FROM notification_deliveries WHERE task_id IS NOT NULL ORDER BY channel").fetchall() == [("dingtalk", "pending"), ("windows", "sent")]
+
+
+def test_saving_changed_dingtalk_config_resends_dingtalk_and_keeps_windows_sent(client, isolated_app):
+    _, path = isolated_app
+    config = {"client_id": "test-client", "client_secret": "test-secret", "robot_code": "test-robot", "user_id": "self-user"}
+    receipt = simulate_accepted_draft(client, path, config)
+    assert save(client, {**config, "windows_enabled": True, "dingtalk_enabled": True, "notify_time": "23:59", "test_delivery_id": receipt}).status_code == 200
+    with sqlite3.connect(path) as conn:
+        task_id = conn.execute("INSERT INTO tasks(title,due_date) VALUES('due',date('now','localtime'))").lastrowid
+        for channel in ("windows", "dingtalk"):
+            conn.execute("INSERT INTO notification_deliveries(task_id,reminder_version,channel,state,attempts) VALUES(?,1,?,'sent',1)", (task_id, channel))
+    changed = {**config, "robot_code": "replacement-robot"}
+    receipt = simulate_accepted_draft(client, path, changed)
+    assert save(client, {**changed, "dingtalk_enabled": True, "test_delivery_id": receipt}, 2).status_code == 200
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT channel,state FROM notification_deliveries WHERE task_id IS NOT NULL ORDER BY channel").fetchall() == [("dingtalk", "pending"), ("windows", "sent")]
+
+
+def test_enabling_channel_before_daily_time_enqueues_eligible_tasks(client, isolated_app):
+    _, path = isolated_app
+    assert save(client, {"notify_time": "23:59"}).status_code == 200
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO tasks(title,due_date) VALUES('due',date('now','localtime'))")
+    assert save(client, {"windows_enabled": True}, 2).status_code == 200
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT channel,state,immediate FROM notification_deliveries").fetchall() == [("windows", "pending", 1)]
