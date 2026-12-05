@@ -221,6 +221,7 @@
 .notification-secret-field { display:grid; gap:5px; min-width:0; }
 .notification-secret-input { position:relative; min-width:0; }
 .notification-secret-input input:not([type=checkbox]) { padding-right:38px; }
+.notification-secret-input .notification-secret-saved::placeholder { color:var(--muted); font-size:14px; letter-spacing:2px; opacity:1; }
 .notification-secret-input input::-ms-reveal { display:none; }
 .notification-secret-input > .icon-button { position:absolute; top:50%; right:3px; transform:translateY(-50%); width:28px; height:28px; color:var(--muted); }
 .notification-feedback { overflow-wrap:anywhere; font-size:12px; }

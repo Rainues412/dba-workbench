@@ -77,7 +77,7 @@ function puts(fetcher: ReturnType<typeof harness>) { return fetcher.mock.calls.f
 it("masks a saved secret and only retrieves it on reveal without changing the draft", async () => {
   const fetcher = harness({ enabled: true, secret: true });
   const input = await screen.findByLabelText("Client Secret");
-  expect(input).toHaveAttribute("placeholder", "********");
+  expect(input).toHaveAttribute("placeholder", "••••••••");
   expect(input).toHaveAttribute("type", "password");
   expect(input).toHaveValue("");
   expect(fetcher.mock.calls.some(([path]) => path.endsWith("reveal-secret"))).toBe(false);
