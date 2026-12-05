@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Eye, EyeOff } from "lucide-react";
 import { api, ApiError, jsonBody } from "../api/client";
 import { PreferenceToggle } from "./PreferenceToggle";
 
@@ -48,6 +49,17 @@ export function NotificationSettings() {
   const [saved, setSaved] = useState(false);
   const [testId, setTestId] = useState<number>();
   const [dingTestId, setDingTestId] = useState<number>();
+  const [secretVisible, setSecretVisible] = useState(false);
+  const [revealedSecret, setRevealedSecret] = useState("");
+  const revealRequest = useRef<AbortController | undefined>(undefined);
+  function hideSecret() {
+    revealRequest.current?.abort(); revealRequest.current = undefined;
+    setSecretVisible(false); setRevealedSecret("");
+  }
+  useEffect(() => {
+    hideSecret();
+    return () => revealRequest.current?.abort();
+  }, [settings.data?.revision, settings.data?.client_id, draft?.client_id, draft?.dingtalk_enabled]);
   const resultQuery = (id?: number) => ({
     queryKey: ["notifications", "test", id],
     queryFn: ({ signal }: { signal: AbortSignal }) => api<Delivery>(`${root}/deliveries/${id}`, { signal }),
@@ -62,6 +74,7 @@ export function NotificationSettings() {
   if (settings.isError || !draft) return <p role="alert">无法读取通知设置。<button className="button" onClick={() => void settings.refetch()}>重试</button></p>;
   const current = draft;
   const credentialsDisabled = busy || !current.dingtalk_enabled;
+  const savedSecretAvailable = Boolean(settings.data?.secret_set && current.client_id.trim() === settings.data.client_id);
   const dirty = Boolean(settings.data && (current.client_id !== settings.data.client_id || current.robot_code !== settings.data.robot_code || current.phone.trim() !== (settings.data.phone ?? "") || current.client_secret));
   const dirtyDing = dirty || current.dingtalk_enabled !== settings.data?.dingtalk_enabled;
   const test = testStatus.data;
@@ -73,8 +86,24 @@ export function NotificationSettings() {
   function change<K extends keyof Draft>(key: K, value: Draft[K]) {
     const credential = ["client_id", "client_secret", "robot_code", "phone"].includes(key);
     if (credential && credentialsDisabled) return;
+    if (key === "client_secret") { revealRequest.current?.abort(); revealRequest.current = undefined; setRevealedSecret(""); }
     setDraft({ ...current, [key]: value }); setSaved(false);
     if (credential) setDingTestId(undefined);
+  }
+  async function toggleSecret() {
+    if (secretVisible || revealRequest.current) { hideSecret(); return; }
+    if (current.client_secret) { setSecretVisible(true); return; }
+    if (!savedSecretAvailable) return;
+    const request = new AbortController(); revealRequest.current = request; setError("");
+    try {
+      const result = await api<{ client_secret: string }>(`${root}/settings/reveal-secret`, { method: "POST", revision: settings.data!.revision, signal: request.signal });
+      if (request.signal.aborted) return;
+      setRevealedSecret(result.client_secret); setSecretVisible(true);
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      setError(cause instanceof Error ? cause.message : "无法查看 Client Secret，请重试。");
+      await refreshConflict(cause);
+    } finally { if (revealRequest.current === request) revealRequest.current = undefined; }
   }
   async function refreshConflict(cause: unknown) {
     if (!(cause instanceof ApiError) || cause.status !== 409) return;
@@ -156,7 +185,10 @@ export function NotificationSettings() {
         <p className="notification-policy">机器人应用需开通 qyapi_robot_sendmsg、qyapi_get_member_by_mobile 权限</p>
         <fieldset className="notification-credentials" aria-label="钉钉应用机器人" disabled={credentialsDisabled} inert={!current.dingtalk_enabled}>
           <label>Client ID<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.client_id} onChange={(e) => change("client_id", e.target.value)} /></label>
-          <label>Client Secret<input disabled={credentialsDisabled} type="password" autoComplete="new-password" maxLength={2048} placeholder={settings.data?.secret_set ? "已保存，留空保留" : "填写应用密钥"} value={current.client_secret} onChange={(e) => change("client_secret", e.target.value)} /></label>
+          <div className="notification-secret-field"><label htmlFor={`${formId}-secret`}>Client Secret</label><div className="notification-secret-input">
+            <input id={`${formId}-secret`} disabled={credentialsDisabled} type={secretVisible ? "text" : "password"} autoComplete="new-password" autoCapitalize="none" spellCheck={false} maxLength={2048} placeholder={savedSecretAvailable ? "********" : "填写应用密钥"} value={current.client_secret || (secretVisible ? revealedSecret : "")} onChange={(e) => change("client_secret", e.target.value)} />
+            <button type="button" className="icon-button" disabled={credentialsDisabled || (!current.client_secret && !savedSecretAvailable)} aria-label={secretVisible ? "隐藏 Client Secret" : "显示 Client Secret"} title={secretVisible ? "隐藏 Client Secret" : "显示 Client Secret"} aria-pressed={secretVisible} aria-controls={`${formId}-secret`} onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleSecret()}>{secretVisible ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}</button>
+          </div></div>
           <label>RobotCode<input disabled={credentialsDisabled} autoComplete="off" maxLength={256} value={current.robot_code} onChange={(e) => change("robot_code", e.target.value)} /></label>
           <label>接收手机号<input disabled={credentialsDisabled} type="tel" autoComplete="off" maxLength={32} placeholder={settings.data?.phone_unavailable ? "手机号无法解密，请重新填写" : settings.data?.user_id ? "已绑定，填写手机号可补全或更换" : "填写接收手机号"} value={current.phone} onChange={(e) => change("phone", e.target.value)} /></label>
         </fieldset>

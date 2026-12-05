@@ -43,6 +43,28 @@ def test_notification_secret_is_encrypted_and_never_returned(client, isolated_ap
     assert save(client, {"dingtalk_enabled": False, "clear_secret": True}, 2).json()["secret_set"] is False
 
 
+def test_notification_secret_reveal_is_explicit_revision_checked_and_not_cached(client, isolated_app):
+    _, path = isolated_app
+    endpoint = "/api/notifications/settings/reveal-secret"
+    assert client.post(endpoint).status_code == 428
+    assert client.post(endpoint, headers={"If-Match": "1"}).status_code == 404
+    configuration = {"client_id": "test-client", "client_secret": "reveal-only-secret", "robot_code": "test-robot", "user_id": "self-user"}
+    proof = simulate_accepted_draft(client, path, configuration)
+    assert save(client, {**configuration, "test_delivery_id": proof}).status_code == 200
+    assert "reveal-only-secret" not in client.get("/api/notifications/settings").text
+    assert client.get(endpoint).status_code == 405
+    assert client.post(endpoint, headers={"If-Match": "1"}).status_code == 409
+    assert client.post(endpoint, headers={"If-Match": "2", "X-CSRF-Token": "wrong"}).status_code == 403
+    response = client.post(endpoint, headers={"If-Match": "2"})
+    assert response.status_code == 200 and response.json() == {"client_secret": "reveal-only-secret"}
+    assert response.headers["Cache-Control"] == "no-store"
+    assert client.get("/api/notifications/settings").json()["revision"] == 2
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE notification_settings SET secret_dpapi='invalid-ciphertext'")
+    failed = client.post(endpoint, headers={"If-Match": "2"})
+    assert failed.status_code == 422 and "invalid-ciphertext" not in failed.text
+
+
 def test_notification_validation_and_csrf(client):
     assert save(client, {"dingtalk_enabled": True}).status_code == 422
     assert save(client, {"windows_enabled": None}).status_code == 422

@@ -8,6 +8,7 @@ import urllib.parse
 import urllib.request
 
 from fastapi import APIRouter, Header, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from backend.concurrency import expected_revision
@@ -89,6 +90,22 @@ def _apply_changes(saved, changes):
 
 def _decrypt_secret(value):
     return _dpapi(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)), False)
+
+
+@router.post("/settings/reveal-secret")
+def reveal_secret(if_match: str | None = Header(None)):
+    revision = expected_revision(if_match)
+    with get_db_ctx() as conn:
+        saved = dict(conn.execute("SELECT revision,secret_dpapi FROM notification_settings WHERE id=1").fetchone())
+    if saved["revision"] != revision:
+        raise HTTPException(409, "通知设置已更新，请重新读取。")
+    if not saved["secret_dpapi"]:
+        raise HTTPException(404, "尚未保存 Client Secret。")
+    try:
+        secret = _decrypt_secret(saved["secret_dpapi"]).decode()
+    except (ValueError, OSError, UnicodeError):
+        raise HTTPException(422, "Client Secret 无法解密，请重新填写。") from None
+    return JSONResponse({"client_secret": secret}, headers={"Cache-Control": "no-store"})
 
 
 @router.put("/settings")

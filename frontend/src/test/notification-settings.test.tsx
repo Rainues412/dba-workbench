@@ -7,7 +7,7 @@ import { WorkbenchSettings } from "../components/WorkbenchSettings";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 type HistoryRow = { id: number; channel: string; title: string; state: string; attempts: number; draft_test: number; error: string; updated_at?: string };
-function harness(options: { failSave?: boolean; available?: boolean; enabled?: boolean; empty?: boolean; secret?: boolean; conflictSave?: boolean; testState?: "pending" | "sent" | "failed"; rows?: HistoryRow[]; failLookup?: boolean; phone?: string } = {}) {
+function harness(options: { failSave?: boolean; available?: boolean; enabled?: boolean; empty?: boolean; secret?: boolean; conflictSave?: boolean; testState?: "pending" | "sent" | "failed"; rows?: HistoryRow[]; failLookup?: boolean; phone?: string; failReveal?: boolean } = {}) {
   let settings = { phone: options.phone ?? "", phone_unavailable: false, windows_enabled: false, dingtalk_enabled: options.enabled ?? false, notify_time: "09:30", client_id: options.empty ? "" : "test-client", robot_code: options.empty ? "" : "test-robot", user_id: options.empty ? "" : "self-user", secret_set: options.secret ?? false, revision: 1, worker_available: options.available ?? true };
   const rows: HistoryRow[] = options.rows ?? [];
   let conflictSave = options.conflictSave;
@@ -15,6 +15,9 @@ function harness(options: { failSave?: boolean; available?: boolean; enabled?: b
   const recipients = new Map<number, string>();
   const phones = new Map<number, string>();
   const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/notifications/settings/reveal-secret") return options.failReveal
+      ? Response.json({ detail: "Client Secret 无法解密，请重新填写。" }, { status: 422 })
+      : Response.json({ client_secret: "saved-only-secret" });
     if (path === "/api/notifications/settings") {
       if (init?.method === "PUT") {
         if (conflictSave) {
@@ -68,6 +71,69 @@ async function passDingTest() {
   await waitFor(() => expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled());
 }
 function puts(fetcher: ReturnType<typeof harness>) { return fetcher.mock.calls.filter(([, init]) => init?.method === "PUT"); }
+it("masks a saved secret and only retrieves it on reveal without changing the draft", async () => {
+  const fetcher = harness({ enabled: true, secret: true });
+  const input = await screen.findByLabelText("Client Secret");
+  expect(input).toHaveAttribute("placeholder", "********");
+  expect(input).toHaveAttribute("type", "password");
+  expect(input).toHaveValue("");
+  expect(fetcher.mock.calls.some(([path]) => path.endsWith("reveal-secret"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "显示 Client Secret" }));
+  await waitFor(() => expect(input).toHaveValue("saved-only-secret"));
+  expect(input).toHaveAttribute("type", "text");
+  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
+  expect(fetcher.mock.calls.find(([path]) => path.endsWith("reveal-secret"))?.[1]).toMatchObject({ method: "POST", headers: expect.any(Headers) });
+  fireEvent.click(screen.getByRole("button", { name: "隐藏 Client Secret" }));
+  expect(input).toHaveValue("");
+  expect(input).toHaveAttribute("type", "password");
+  expect(puts(fetcher)).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "显示 Client Secret" }));
+  await waitFor(() => expect(input).toHaveValue("saved-only-secret"));
+  fireEvent.click(screen.getByRole("button", { name: "完成" }));
+  fireEvent.click(screen.getByRole("button", { name: "重新打开" }));
+  fireEvent.click(screen.getByRole("button", { name: "通知" }));
+  expect(await screen.findByLabelText("Client Secret")).toHaveValue("");
+  expect(screen.getByLabelText("Client Secret")).toHaveAttribute("type", "password");
+});
+it("reveals a new draft locally and does not reveal another app's saved secret", async () => {
+  const fetcher = harness({ enabled: true, secret: true });
+  const input = await screen.findByLabelText("Client Secret");
+  fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "another-app" } });
+  expect(input).toHaveAttribute("placeholder", "填写应用密钥");
+  expect(screen.getByRole("button", { name: "显示 Client Secret" })).toBeDisabled();
+  fireEvent.change(input, { target: { value: "draft-only-secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "显示 Client Secret" }));
+  expect(input).toHaveAttribute("type", "text");
+  expect(input).toHaveValue("draft-only-secret");
+  fireEvent.click(screen.getByRole("button", { name: "隐藏 Client Secret" }));
+  expect(input).toHaveAttribute("type", "password");
+  expect(input).toHaveValue("draft-only-secret");
+  expect(fetcher.mock.calls.some(([path]) => path.endsWith("reveal-secret"))).toBe(false);
+});
+it("keeps the secret masked on a reveal failure and permits retry", async () => {
+  const fetcher = harness({ enabled: true, secret: true, failReveal: true });
+  const input = await screen.findByLabelText("Client Secret");
+  fireEvent.click(screen.getByRole("button", { name: "显示 Client Secret" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Client Secret 无法解密，请重新填写。");
+  expect(input).toHaveValue("");
+  expect(input).toHaveAttribute("type", "password");
+  fireEvent.click(screen.getByRole("button", { name: "显示 Client Secret" }));
+  await waitFor(() => expect(fetcher.mock.calls.filter(([path]) => path.endsWith("reveal-secret"))).toHaveLength(2));
+});
+it("discards an in-flight reveal when the app changes", async () => {
+  const fetcher = harness({ enabled: true, secret: true });
+  const input = await screen.findByLabelText("Client Secret");
+  const previous = fetcher.getMockImplementation()!;
+  let resolve!: (response: Response) => void;
+  fetcher.mockImplementation((path, init) => path.endsWith("reveal-secret") ? new Promise<Response>((done) => { resolve = done; }) : previous(path, init));
+  fireEvent.click(screen.getByRole("button", { name: "显示 Client Secret" }));
+  fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "another-app" } });
+  resolve(Response.json({ client_secret: "old-app-secret" }));
+  await waitFor(() => expect(fetcher.mock.calls.find(([path]) => path.endsWith("reveal-secret"))?.[1]?.signal?.aborted).toBe(true));
+  expect(input).toHaveValue("");
+  expect(input).toHaveAttribute("type", "password");
+  expect(screen.getByRole("button", { name: "显示 Client Secret" })).toBeDisabled();
+});
 it("keeps all DingTalk fields locked until the switch is turned on, including first setup", async () => {
   const fetcher = harness({ empty: true });
   expect(await screen.findByLabelText("每天提醒时间")).toHaveValue("09:30");

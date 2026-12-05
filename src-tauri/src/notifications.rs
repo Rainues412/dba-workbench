@@ -173,6 +173,17 @@ pub(crate) fn request(
     let path = url.path();
     match (method,path) {
         ("GET","/api/notifications/settings") => public_settings(conn),
+        ("POST","/api/notifications/settings/reveal-secret") => {
+            let expected=revision.ok_or_else(||CommandError::new(428,"If-Match is required"))?;
+            let s=load(conn)?;
+            if s.revision!=expected {return Err(CommandError::new(409,"通知设置已更新，请重新读取。"));}
+            if s.secret_dpapi.is_empty() {return Err(CommandError::new(404,"尚未保存 Client Secret。"));}
+            let secret=crate::native_crypto::decoded(&s.secret_dpapi).ok()
+                .and_then(|value|native_windows::dpapi(&value,false).ok())
+                .and_then(|value|String::from_utf8(value.to_vec()).ok())
+                .ok_or_else(||invalid("Client Secret 无法解密，请重新填写。"))?;
+            Ok(json!({"client_secret":secret}))
+        },
         ("PUT","/api/notifications/settings") => {
             if data.as_object().is_none_or(|o|o.values().any(Value::is_null)){return Err(invalid("设置值不能为空。"));}
             let expected=revision.ok_or_else(||CommandError::new(428,"If-Match is required"))?;
@@ -689,6 +700,24 @@ mod tests {
         })
         .unwrap();
         assert_eq!(count, 2);
+    }
+    #[test]
+    fn notification_secret_reveal_is_explicit_revision_checked_and_read_only() {
+        let db=Db::new();let c=db.conn();
+        let path="/api/notifications/settings/reveal-secret";
+        assert!(call(&c,"POST",path,Value::Null,None).is_err());
+        assert!(call(&c,"POST",path,Value::Null,Some(1)).is_err());
+        let body=json!({"dingtalk_enabled":true,"client_id":"test-client","client_secret":"reveal-only-secret","robot_code":"test-robot","user_id":"self-user"});
+        verified_save(&c,body,1).unwrap();
+        assert!(!public_settings(&c).unwrap().to_string().contains("reveal-only-secret"));
+        assert!(call(&c,"GET",path,Value::Null,Some(2)).is_err());
+        assert!(call(&c,"POST",path,Value::Null,Some(1)).is_err());
+        let result=call(&c,"POST",path,Value::Null,Some(2)).unwrap();
+        assert_eq!(result,json!({"client_secret":"reveal-only-secret"}));
+        assert_eq!(load(&c).unwrap().revision,2);
+        c.execute("UPDATE notification_settings SET secret_dpapi='invalid-ciphertext'",[]).unwrap();
+        let error=call(&c,"POST",path,Value::Null,Some(2)).unwrap_err();
+        assert_eq!(error.to_string(),"Client Secret 无法解密，请重新填写。");
     }
     #[test]
     fn notification_settings_encrypt_secret_validate_conflicts_and_clear() {
