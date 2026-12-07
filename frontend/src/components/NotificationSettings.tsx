@@ -8,11 +8,11 @@ type Settings = {
   windows_enabled: boolean; dingtalk_enabled: boolean; notify_time: string; client_id: string; robot_code: string;
   user_id: string; phone: string; phone_unavailable?: boolean; secret_set: boolean; revision: number; worker_available: boolean;
 };
-type Draft = Pick<Settings, "windows_enabled" | "dingtalk_enabled" | "notify_time" | "client_id" | "robot_code" | "revision"> & { client_secret: string; phone: string };
+type Draft = Pick<Settings, "windows_enabled" | "dingtalk_enabled" | "client_id" | "robot_code" | "revision"> & { client_secret: string; phone: string };
 type Delivery = { id: number; title: string; channel: "windows" | "dingtalk"; state: string; error: string; attempts: number; draft_test: number; updated_at: string };
 const root = "/api/notifications";
 function draftOf(s: Settings): Draft {
-  return { windows_enabled: s.windows_enabled, dingtalk_enabled: s.dingtalk_enabled, notify_time: s.notify_time, client_id: s.client_id,
+  return { windows_enabled: s.windows_enabled, dingtalk_enabled: s.dingtalk_enabled, client_id: s.client_id,
     robot_code: s.robot_code, phone: s.phone ?? "", revision: s.revision, client_secret: "" };
 }
 function stateLabel(d: Delivery) {
@@ -42,6 +42,8 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
   const settings = useQuery({ queryKey: ["notifications", "settings"], queryFn: ({ signal }) => api<Settings>(`${root}/settings`, { signal }), refetchInterval: 15000 });
   const history = useQuery({ queryKey: ["notifications", "deliveries"], queryFn: ({ signal }) => api<Delivery[]>(`${root}/deliveries`, { signal }), refetchInterval: 4000 });
   const [draft, setDraft] = useState<Draft>();
+  const [timeDraft, setTimeDraft] = useState<string>();
+  const [applyingTime, setApplyingTime] = useState(false);
   const [busy, setBusy] = useState(false);
   const [lookupPending, setLookupPending] = useState(false);
   const inFlight = useRef(false);
@@ -73,6 +75,9 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
   if (settings.isPending || (!draft && !settings.isError)) return <p role="status">正在读取通知设置…</p>;
   if (settings.isError || !draft) return <p role="alert">无法读取通知设置。<button className="button" onClick={() => void settings.refetch()}>重试</button></p>;
   const current = draft;
+  const reminderTime = timeDraft ?? settings.data!.notify_time;
+  const timeChanged = reminderTime !== settings.data!.notify_time;
+  const timeValid = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(reminderTime);
   const credentialsDisabled = busy || !current.dingtalk_enabled;
   const savedSecretAvailable = Boolean(settings.data?.secret_set && current.client_id.trim() === settings.data.client_id);
   const dirty = Boolean(settings.data && (current.client_id !== settings.data.client_id || current.robot_code !== settings.data.robot_code || current.phone.trim() !== (settings.data.phone ?? "") || current.client_secret));
@@ -118,9 +123,9 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
     const result = await settings.refetch();
     if (result.data) {
       const next = result.data;
-      setDraft((value) => value && { ...value, revision: next.revision, windows_enabled: next.windows_enabled, dingtalk_enabled: next.dingtalk_enabled, notify_time: next.notify_time });
+      setDraft((value) => value && { ...value, revision: next.revision, windows_enabled: next.windows_enabled, dingtalk_enabled: next.dingtalk_enabled });
       setDingTestId(undefined);
-      setError("通知设置已更新，请核对后重试；钉钉输入已保留。");
+      setError(timeDraft !== undefined ? "通知设置已更新，请核对提醒时间后重试；输入已保留。" : "通知设置已更新，请核对后重试；钉钉输入已保留。");
     }
   }
   async function save(event: FormEvent) {
@@ -155,24 +160,32 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
   }
   async function savePreference(changes: Partial<Pick<Settings, "windows_enabled" | "dingtalk_enabled" | "notify_time">>) {
     if (inFlight.current) return;
+    const applyTime = changes.notify_time !== undefined;
+    if (applyTime && (!timeChanged || !timeValid)) return;
     inFlight.current = true; setBusy(true); setError("");
+    if (applyTime) setApplyingTime(true);
     try {
       const next = await api<Settings>(`${root}/settings`, { method: "PUT", revision: current.revision, body: jsonBody(changes) });
       client.setQueryData(["notifications", "settings"], next);
-      setDraft((value) => value && { ...value, windows_enabled: next.windows_enabled, dingtalk_enabled: next.dingtalk_enabled, notify_time: next.notify_time, revision: next.revision });
+      setDraft((value) => value && { ...value, windows_enabled: next.windows_enabled, dingtalk_enabled: next.dingtalk_enabled, revision: next.revision });
+      if (applyTime) setTimeDraft(undefined);
       onPreferenceSaved?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "设置保存失败，请重试。");
       await refreshConflict(cause);
-      if (changes.notify_time !== undefined && !(cause instanceof ApiError && cause.status === 409)) setDraft((value) => value && { ...value, notify_time: settings.data!.notify_time });
-    } finally { inFlight.current = false; setBusy(false); }
+    } finally { inFlight.current = false; setBusy(false); setApplyingTime(false); }
   }
   return <div className="notification-settings">
     {!settings.data?.worker_available && <p role="alert">通知后台未运行，请启动原生桌面工作台。</p>}
     <form id={formId} onSubmit={(event) => void save(event)}>
       <div className="notification-schedule">
         <label htmlFor={`${formId}-time`}>每天提醒时间</label>
-        <input id={`${formId}-time`} aria-label="每天提醒时间" type="time" required value={current.notify_time} disabled={busy} onChange={(e) => change("notify_time", e.target.value)} onBlur={() => { if (current.notify_time !== settings.data?.notify_time) void savePreference({ notify_time: current.notify_time }); }} />
+        <div className="notification-time-control">
+          <input id={`${formId}-time`} aria-label="每天提醒时间" type="time" value={reminderTime} aria-invalid={!timeValid || undefined} disabled={busy}
+            onChange={(e) => setTimeDraft(e.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
+          {timeChanged && <button type="button" className="notification-time-apply" disabled={busy || !timeValid} aria-busy={applyingTime}
+            onClick={() => void savePreference({ notify_time: reminderTime })}>{applyingTime ? "应用中" : "应用"}</button>}
+        </div>
       </div>
       <p className="notification-policy">截止前一天、当天及逾期每天提醒，驻留托盘时发送，当日漏发会补发</p>
       <section className="notification-channel notification-channel-windows" aria-label="Windows 通知设置">

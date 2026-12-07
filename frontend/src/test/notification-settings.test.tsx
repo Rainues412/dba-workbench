@@ -7,10 +7,11 @@ import { WorkbenchSettings } from "../components/WorkbenchSettings";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 type HistoryRow = { id: number; channel: string; title: string; state: string; attempts: number; draft_test: number; error: string; updated_at?: string };
-function harness(options: { failSave?: boolean; failPreference?: boolean; available?: boolean; enabled?: boolean; empty?: boolean; secret?: boolean; conflictSave?: boolean; testState?: "pending" | "sent" | "failed"; rows?: HistoryRow[]; failLookup?: boolean; phone?: string; failReveal?: boolean } = {}) {
+function harness(options: { failSave?: boolean; failPreference?: boolean; available?: boolean; enabled?: boolean; empty?: boolean; secret?: boolean; conflictSave?: boolean; conflictPreference?: boolean; timeSaveWait?: Promise<void>; testState?: "pending" | "sent" | "failed"; rows?: HistoryRow[]; failLookup?: boolean; phone?: string; failReveal?: boolean } = {}) {
   let settings = { phone: options.phone ?? "", phone_unavailable: false, windows_enabled: false, dingtalk_enabled: options.enabled ?? false, notify_time: "09:30", client_id: options.empty ? "" : "test-client", robot_code: options.empty ? "" : "test-robot", user_id: options.empty ? "" : "self-user", secret_set: options.secret ?? false, revision: 1, worker_available: options.available ?? true };
   const rows: HistoryRow[] = options.rows ?? [];
   let conflictSave = options.conflictSave;
+  let conflictPreference = options.conflictPreference;
   let nextId = 7;
   const recipients = new Map<number, string>();
   const phones = new Map<number, string>();
@@ -22,6 +23,12 @@ function harness(options: { failSave?: boolean; failPreference?: boolean; availa
       if (init?.method === "PUT") {
         const patch = JSON.parse(String(init.body));
         const credentialSave = "client_id" in patch || "client_secret" in patch || "robot_code" in patch || "user_id" in patch;
+        if ("notify_time" in patch && options.timeSaveWait) await options.timeSaveWait;
+        if (conflictPreference && !credentialSave) {
+          conflictPreference = false;
+          settings = { ...settings, notify_time: "11:00", revision: settings.revision + 1 };
+          return Response.json({ detail: "配置已更新" }, { status: 409 });
+        }
         if (conflictSave && credentialSave) {
           conflictSave = false;
           settings = { ...settings, notify_time: "11:00", revision: settings.revision + 1 };
@@ -190,7 +197,7 @@ it("retains inputs after a failed DingTalk test and allows another test without 
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "发送测试消息" })).toBeEnabled();
 });
-it("autosaves Windows and time without saving or relocking the DingTalk draft", async () => {
+it("autosaves Windows and explicitly applies time without saving or relocking the DingTalk draft", async () => {
   const fetcher = harness({ testState: "sent" }); await fillDing();
   fireEvent.click(screen.getByRole("switch", { name: "Windows 通知" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "发送测试通知" })).toBeEnabled());
@@ -200,6 +207,8 @@ it("autosaves Windows and time without saving or relocking the DingTalk draft", 
   expect(JSON.parse(String(puts(fetcher)[1][1]?.body))).toEqual({ windows_enabled: true });
   fireEvent.change(screen.getByLabelText("每天提醒时间"), { target: { value: "10:15" } });
   fireEvent.blur(screen.getByLabelText("每天提醒时间"));
+  expect(puts(fetcher)).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "应用" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "发送测试消息" })).toBeEnabled());
   await passDingTest(); fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(screen.getByLabelText("Client Secret")).toHaveValue(""));
@@ -207,6 +216,101 @@ it("autosaves Windows and time without saving or relocking the DingTalk draft", 
   const body = JSON.parse(String(puts(fetcher)[3][1]?.body));
   expect(body).not.toHaveProperty("windows_enabled"); expect(body).not.toHaveProperty("notify_time");
   expect(new Headers(puts(fetcher)[3][1]?.headers).get("If-Match")).toBe("4");
+});
+
+it("keeps intermediate times local and applies only the final value once", async () => {
+  let finish!: () => void;
+  const fetcher = harness({ timeSaveWait: new Promise<void>((resolve) => { finish = resolve; }) });
+  const time = await screen.findByLabelText("每天提醒时间");
+  expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
+  for (const value of ["10:30", "10:31", "10:45"]) {
+    fireEvent.change(time, { target: { value } });
+    fireEvent.blur(time);
+  }
+  fireEvent.keyDown(time, { key: "Enter" });
+  expect(puts(fetcher)).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "应用" }));
+  const pending = await screen.findByRole("button", { name: "应用中" });
+  expect(pending).toBeDisabled();
+  expect(time).toBeDisabled();
+  fireEvent.click(pending);
+  expect(puts(fetcher)).toHaveLength(1);
+  expect(JSON.parse(String(puts(fetcher)[0][1]?.body))).toEqual({ notify_time: "10:45" });
+  finish();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "应用中" })).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
+});
+
+it("does not apply a restored original time or a draft dismissed with the settings", async () => {
+  const fetcher = harness();
+  const time = await screen.findByLabelText("每天提醒时间");
+  fireEvent.change(time, { target: { value: "10:45" } });
+  fireEvent.change(time, { target: { value: "09:30" } });
+  expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
+  fireEvent.change(time, { target: { value: "10:45" } });
+  fireEvent.click(screen.getByRole("button", { name: "完成" }));
+  fireEvent.click(screen.getByRole("button", { name: "重新打开" }));
+  fireEvent.click(screen.getByRole("button", { name: "通知" }));
+  expect(await screen.findByLabelText("每天提醒时间")).toHaveValue("09:30");
+  expect(puts(fetcher)).toHaveLength(0);
+});
+
+it("preserves the time draft across switch and DingTalk configuration saves", async () => {
+  const fetcher = harness({ testState: "sent" }); await fillDing();
+  const time = screen.getByLabelText("每天提醒时间");
+  fireEvent.change(time, { target: { value: "10:45" } });
+  fireEvent.click(screen.getByRole("switch", { name: "Windows 通知" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "发送测试消息" })).toBeEnabled());
+  expect(time).toHaveValue("10:45");
+  await passDingTest(); fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(screen.getByLabelText("Client Secret")).toHaveValue(""));
+  expect(time).toHaveValue("10:45");
+  expect(puts(fetcher).every(([, init]) => !("notify_time" in JSON.parse(String(init?.body))))).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "应用" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument());
+  expect(JSON.parse(String(puts(fetcher).at(-1)?.[1]?.body))).toEqual({ notify_time: "10:45" });
+  expect(new Headers(puts(fetcher).at(-1)?.[1]?.headers).get("If-Match")).toBe("4");
+});
+
+it("retains a failed time draft for retry", async () => {
+  const options = { failPreference: true };
+  const fetcher = harness(options);
+  const time = await screen.findByLabelText("每天提醒时间");
+  fireEvent.change(time, { target: { value: "10:45" } });
+  fireEvent.click(screen.getByRole("button", { name: "应用" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("模拟保存失败");
+  expect(time).toHaveValue("10:45");
+  options.failPreference = false;
+  fireEvent.click(screen.getByRole("button", { name: "应用" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument());
+  expect(puts(fetcher)).toHaveLength(2);
+});
+
+it("keeps invalid time input separate from a tested DingTalk save", async () => {
+  const fetcher = harness({ testState: "sent" }); await fillDing();
+  const time = screen.getByLabelText("每天提醒时间");
+  fireEvent.change(time, { target: { value: "" } });
+  expect(screen.getByRole("button", { name: "应用" })).toBeDisabled();
+  await passDingTest();
+  fireEvent.keyDown(time, { key: "Enter" });
+  expect(puts(fetcher)).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(screen.getByLabelText("Client Secret")).toHaveValue(""));
+  expect(puts(fetcher)).toHaveLength(2);
+  expect(JSON.parse(String(puts(fetcher)[1][1]?.body))).not.toHaveProperty("notify_time");
+  expect(time).toHaveValue("");
+});
+
+it("keeps the chosen time on conflict and retries with the current revision", async () => {
+  const fetcher = harness({ conflictPreference: true });
+  const time = await screen.findByLabelText("每天提醒时间");
+  fireEvent.change(time, { target: { value: "10:45" } });
+  fireEvent.click(screen.getByRole("button", { name: "应用" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("请核对提醒时间后重试");
+  expect(time).toHaveValue("10:45");
+  fireEvent.click(screen.getByRole("button", { name: "应用" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument());
+  expect(new Headers(puts(fetcher)[1][1]?.headers).get("If-Match")).toBe("2");
 });
 it("retains both saved switches on close while discarding unsaved credential inputs", async () => {
   harness(); await fillDing();
