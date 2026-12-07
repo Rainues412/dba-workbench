@@ -25,6 +25,35 @@ describe("application shell", () => {
 });
 
 describe("vault automatic locking", () => {
+  it.each([{ deltaY: 120 }, { deltaX: 24, deltaY: 2 }])("resets idle time for wheel and trackpad activity inside a scroll container: %j", (delta) => {
+    vi.useFakeTimers();
+    const lock = vi.fn();
+    const stop = startVaultAutoLock(lock);
+    const scroller = document.createElement("div");
+    document.body.append(scroller);
+    scroller.addEventListener("wheel", (event) => event.stopPropagation());
+    vi.advanceTimersByTime(VAULT_IDLE_TIMEOUT_MS - 1);
+    scroller.dispatchEvent(new WheelEvent("wheel", { ...delta, bubbles: true }));
+    vi.advanceTimersByTime(VAULT_IDLE_TIMEOUT_MS - 1);
+    expect(lock).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(lock).toHaveBeenCalledExactlyOnceWith("idle");
+    stop(); scroller.remove();
+  });
+
+  it("cannot renew an expired idle deadline with a late wheel event and removes its listener on stop", () => {
+    vi.useFakeTimers();
+    const lock = vi.fn();
+    const stop = startVaultAutoLock(lock);
+    vi.setSystemTime(Date.now() + VAULT_IDLE_TIMEOUT_MS + 1);
+    window.dispatchEvent(new WheelEvent("wheel", { deltaY: 80 }));
+    expect(lock).toHaveBeenCalledExactlyOnceWith("idle");
+    stop();
+    window.dispatchEvent(new WheelEvent("wheel", { deltaY: 80 }));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(lock).toHaveBeenCalledTimes(1);
+  });
+
   it("stays unlocked after five minutes and locks at fifteen idle minutes", () => {
     vi.useFakeTimers();
     const lock = vi.fn();

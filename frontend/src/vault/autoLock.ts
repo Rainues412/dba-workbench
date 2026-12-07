@@ -23,12 +23,14 @@ export function startVaultAutoLock(
     if (documentTarget.visibilityState === "visible") check();
   };
   windowTarget.addEventListener("pointerdown", reset, { passive: true });
+  windowTarget.addEventListener("wheel", reset, { passive: true, capture: true });
   windowTarget.addEventListener("keydown", reset);
   windowTarget.addEventListener("focus", check);
   documentTarget.addEventListener("visibilitychange", visible);
   return () => {
     windowTarget.clearTimeout(timer);
     windowTarget.removeEventListener("pointerdown", reset);
+    windowTarget.removeEventListener("wheel", reset, true);
     windowTarget.removeEventListener("keydown", reset);
     windowTarget.removeEventListener("focus", check);
     documentTarget.removeEventListener("visibilitychange", visible);
