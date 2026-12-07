@@ -17,12 +17,21 @@ from backend.desktop_settings import DesktopSettings, startup_command
 class FakeStartup:
     command = '"D:\\DBA 工作台\\DBA工作台.exe" --on-logon'
     value = None
+    approved = None
 
     def read(self):
         return self.value
 
     def write(self, value):
         self.value = value
+        self.approved = desktop_settings.APPROVAL_ENABLED if value is not None else None
+
+    def approval(self):
+        return self.approved
+
+    def restore(self, registration, approval):
+        self.value = registration
+        self.approved = approval
 
 
 @pytest.fixture
@@ -74,6 +83,35 @@ def test_failed_file_save_rolls_back_startup_registration(preferences, monkeypat
     assert preferences.startup.read() is None
     assert not preferences.path.exists()
     assert not preferences.path.with_suffix(".tmp").exists()
+
+
+@pytest.mark.parametrize("state", [3, 7])
+def test_external_startup_disable_changes_revision_and_can_be_reenabled(preferences, state):
+    enabled = preferences.update({"auto_start": True}, preferences.read()["revision"])
+    marker = bytes([state]) + bytes(3) + (123456).to_bytes(8, "little")
+    preferences.startup.approved = marker
+    disabled = preferences.read()
+    assert not disabled["auto_start"] and not disabled["startup_conflict"]
+    assert disabled["revision"] != enabled["revision"]
+    with pytest.raises(HTTPException, match="设置已发生变化"):
+        preferences.update({"auto_start": True}, enabled["revision"])
+    preserved = preferences.update({"silent_start": True}, disabled["revision"])
+    assert not preserved["auto_start"] and preferences.startup.approval() == marker
+    restored = preferences.update({"auto_start": True}, preserved["revision"])
+    assert restored["auto_start"] and preferences.startup.approval() == desktop_settings.APPROVAL_ENABLED
+
+
+def test_failed_save_preserves_the_original_external_disable_marker(preferences, monkeypatch):
+    preferences.startup.write(preferences.startup.command)
+    marker = b"\x03" + bytes(3) + (123456).to_bytes(8, "little")
+    preferences.startup.approved = marker
+    before = preferences.read()
+    monkeypatch.setattr(desktop_settings.os, "replace", Mock(side_effect=PermissionError("test-only denied")))
+    with pytest.raises(PermissionError):
+        preferences.update({"auto_start": True}, before["revision"])
+    assert preferences.startup.read() == preferences.startup.command
+    assert preferences.startup.approval() == marker
+    assert not preferences.read()["auto_start"]
 
 
 def test_source_and_installed_startup_are_distinct_and_quote_paths(tmp_path):
@@ -137,18 +175,67 @@ def test_corrupt_settings_preserve_the_close_to_tray_default(preferences):
         preferences.read()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")
-def test_windows_registration_round_trip_uses_an_isolated_registry_key(monkeypatch):
+@pytest.fixture
+def isolated_windows_startup(monkeypatch):
+    if sys.platform != "win32":
+        pytest.skip("Windows registry")
     import winreg
 
     key = rf"Software\DBAWorkbench-Settings-Test-{uuid4().hex}"
-    monkeypatch.setattr(desktop_settings, "RUN_KEY", key)
+    monkeypatch.setattr(desktop_settings, "RUN_KEY", key + r"\Run")
+    monkeypatch.setattr(desktop_settings, "APPROVAL_KEY", key + r"\Approval")
     startup = desktop_settings.WindowsStartup("test-only", [r"D:\路径 含空格\app.exe", "--on-logon"])
     try:
-        assert startup.read() is None
-        startup.write(startup.command)
-        assert startup.read() == startup.command
-        startup.write(None)
-        assert startup.read() is None
+        yield startup
     finally:
-        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+        startup.restore(None, None)
+        for path in (desktop_settings.RUN_KEY, desktop_settings.APPROVAL_KEY, key):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+            except FileNotFoundError:
+                pass
+
+
+def test_windows_registration_round_trip_uses_an_isolated_registry_key(isolated_windows_startup):
+    startup = isolated_windows_startup
+    assert startup.read() is None and startup.approval() is None
+    startup.write(startup.command)
+    assert startup.read() == startup.command
+    assert startup.approval() == desktop_settings.APPROVAL_ENABLED
+    startup.write(None)
+    assert startup.read() is None and startup.approval() is None
+
+
+@pytest.mark.parametrize("state,enabled", [(2, True), (3, False), (6, True), (7, False)])
+def test_windows_external_approval_readback(isolated_windows_startup, tmp_path, state, enabled):
+    import winreg
+
+    startup = isolated_windows_startup
+    startup.write(startup.command)
+    marker = bytes([state]) + bytes(3) + (bytes(8) if enabled else (123456).to_bytes(8, "little"))
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, desktop_settings.APPROVAL_KEY, access=winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, startup.name, 0, winreg.REG_BINARY, marker)
+    preferences = DesktopSettings(tmp_path / "desktop-settings.json", startup)
+    assert preferences.read()["auto_start"] == enabled
+    assert not preferences.read()["startup_conflict"]
+    restored = preferences.update({"auto_start": True}, preferences.read()["revision"])
+    assert restored["auto_start"] and startup.approval() == desktop_settings.APPROVAL_ENABLED
+
+
+def test_windows_partial_registration_failure_restores_both_values(isolated_windows_startup, monkeypatch):
+    import winreg
+
+    startup = isolated_windows_startup
+    marker = b"\x03" + bytes(3) + (123456).to_bytes(8, "little")
+    startup.restore(startup.command, marker)
+    original = winreg.SetValueEx
+
+    def fail_enabled_marker(key, name, reserved, kind, value):
+        if kind == winreg.REG_BINARY and value == desktop_settings.APPROVAL_ENABLED:
+            raise PermissionError("test-only approval write denied")
+        return original(key, name, reserved, kind, value)
+
+    monkeypatch.setattr(winreg, "SetValueEx", fail_enabled_marker)
+    with pytest.raises(PermissionError):
+        startup.write(startup.command)
+    assert startup.read() == startup.command and startup.approval() == marker

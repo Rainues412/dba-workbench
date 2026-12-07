@@ -12,7 +12,19 @@ from pathlib import Path
 from fastapi import HTTPException
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+APPROVAL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+APPROVAL_ENABLED = b"\x02" + bytes(11)
 DEFAULTS = {"silent_start": False, "close_to_tray": True, "browser_enabled": False, "browser_path": ""}
+
+
+def startup_disabled(approval: bytes | None) -> bool:
+    if approval is None:
+        return False
+    if approval[0] in (2, 6):
+        return False
+    if approval[0] in (3, 7):
+        return True
+    return any(approval[4:])
 
 
 class WindowsStartup:
@@ -32,19 +44,45 @@ class WindowsStartup:
         except FileNotFoundError:
             return None
 
-    def write(self, value: str | None) -> None:
+    def approval(self) -> bytes | None:
         import winreg
 
-        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, access=winreg.KEY_SET_VALUE) as key:
-            if value is None:
-                try:
-                    winreg.DeleteValue(key, self.name)
-                except FileNotFoundError:
-                    pass
-            else:
-                winreg.SetValueEx(key, self.name, 0, winreg.REG_SZ, value)
-        if self.read() != value:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVAL_KEY) as key:
+                value, kind = winreg.QueryValueEx(key, self.name)
+                if kind != winreg.REG_BINARY or len(value) != 12:
+                    raise OSError("Windows 自启状态格式不正确，请在启动应用中核对。")
+                return value
+        except FileNotFoundError:
+            return None
+
+    def restore(self, registration: str | None, approval: bytes | None) -> None:
+        import winreg
+
+        for path, kind, value in ((RUN_KEY, winreg.REG_SZ, registration), (APPROVAL_KEY, winreg.REG_BINARY, approval)):
+            try:
+                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, access=winreg.KEY_SET_VALUE) if value is None else winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, access=winreg.KEY_SET_VALUE)
+                with key:
+                    if value is None:
+                        winreg.DeleteValue(key, self.name)
+                    else:
+                        winreg.SetValueEx(key, self.name, 0, kind, value)
+            except FileNotFoundError:
+                if value is not None:
+                    raise
+        if self.read() != registration or self.approval() != approval:
             raise OSError("无法确认工作台启动项已保存。")
+
+    def write(self, value: str | None) -> None:
+        before = self.read(), self.approval()
+        try:
+            self.restore(value, APPROVAL_ENABLED if value is not None else None)
+        except OSError as error:
+            try:
+                self.restore(*before)
+            except OSError:
+                raise OSError("自启设置保存及恢复失败，请在 Windows 启动应用中核对。") from error
+            raise
 
 
 class DesktopSettings:
@@ -70,10 +108,11 @@ class DesktopSettings:
         with self._lock:
             options = self.options()
             registered = self.startup.read()
-            digest = hashlib.sha256(json.dumps([options, registered, self.startup.command], sort_keys=True).encode()).hexdigest()
+            approval = self.startup.approval()
+            digest = hashlib.sha256(json.dumps([options, registered, self.startup.command, approval.hex() if approval is not None else None], sort_keys=True).encode()).hexdigest()
             return {
                 **options,
-                "auto_start": registered == self.startup.command,
+                "auto_start": registered == self.startup.command and not startup_disabled(approval),
                 "startup_conflict": registered is not None and registered != self.startup.command,
                 "native_window": self.native_window,
                 "revision": int(digest[:12], 16) + 1,
@@ -110,7 +149,7 @@ class DesktopSettings:
                 path = Path(changes["browser_path"])
                 if str(path) not in permitted or not path.is_absolute() or not path.is_file() or path.suffix.lower() != ".exe":
                     raise HTTPException(422, "请从浏览器列表或文件选择窗口选择有效的浏览器程序。")
-            old_registration = self.startup.read()
+            old_registration = self.startup.read(), self.startup.approval()
             temporary = self.path.with_suffix(".tmp")
             self.path.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -120,7 +159,7 @@ class DesktopSettings:
                 os.replace(temporary, self.path)
             except OSError:
                 if "auto_start" in changes:
-                    self.startup.write(old_registration)
+                    self.startup.restore(*old_registration)
                 raise
             finally:
                 temporary.unlink(missing_ok=True)

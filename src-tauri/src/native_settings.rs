@@ -50,11 +50,27 @@ fn io_error(_: impl std::fmt::Display) -> CommandError {
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
-fn registry_read(
+const STARTUP_RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const STARTUP_APPROVAL_KEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+const STARTUP_APPROVAL_ENABLED: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+fn startup_disabled(approval: Option<&[u8]>) -> bool {
+    match approval {
+        None => false,
+        Some(value) => match value.first() {
+            Some(2 | 6) => false,
+            Some(3 | 7) => true,
+            _ => value.iter().skip(4).any(|byte| *byte != 0),
+        },
+    }
+}
+
+fn registry_value(
     key: &str,
     name: &str,
     hive: windows_sys::Win32::System::Registry::HKEY,
-) -> Result<Option<String>> {
+) -> Result<Option<(u32, Vec<u8>)>> {
     use windows_sys::Win32::System::Registry::*;
     let mut handle = std::ptr::null_mut();
     let result = unsafe { RegOpenKeyExW(hive, wide(key).as_ptr(), 0, KEY_READ, &mut handle) };
@@ -80,18 +96,18 @@ fn registry_read(
         unsafe { RegCloseKey(handle) };
         return Ok(None);
     }
-    if status != 0 || kind != REG_SZ || bytes > 32768 {
+    if status != 0 || bytes > 32768 {
         unsafe { RegCloseKey(handle) };
         return Err(CommandError::new(503, "Windows 注册表项格式不正确。"));
     }
-    let mut value = vec![0u16; bytes as usize / 2 + 1];
+    let mut value = vec![0u8; bytes as usize];
     let status = unsafe {
         RegQueryValueExW(
             handle,
             wide(name).as_ptr(),
             std::ptr::null(),
             &mut kind,
-            value.as_mut_ptr().cast(),
+            value.as_mut_ptr(),
             &mut bytes,
         )
     };
@@ -99,8 +115,50 @@ fn registry_read(
     if status != 0 {
         return Err(CommandError::storage());
     }
-    let end = value.iter().position(|c| *c == 0).unwrap_or(value.len());
-    Ok(Some(String::from_utf16_lossy(&value[..end])))
+    value.truncate(bytes as usize);
+    Ok(Some((kind, value)))
+}
+fn registry_read(
+    key: &str,
+    name: &str,
+    hive: windows_sys::Win32::System::Registry::HKEY,
+) -> Result<Option<String>> {
+    let Some((kind, bytes)) = registry_value(key, name, hive)? else {
+        return Ok(None);
+    };
+    if kind != windows_sys::Win32::System::Registry::REG_SZ || bytes.len() % 2 != 0 {
+        return Err(CommandError::new(503, "Windows 注册表项格式不正确。"));
+    }
+    let value: Vec<u16> = bytes.chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .take_while(|unit| *unit != 0).collect();
+    Ok(Some(String::from_utf16_lossy(&value)))
+}
+fn registry_write(key: &str, name: &str, kind: u32, value: Option<&[u8]>) -> Result<()> {
+    use windows_sys::Win32::System::Registry::*;
+    let mut handle = std::ptr::null_mut();
+    let status = unsafe {
+        if value.is_some() {
+            RegCreateKeyExW(HKEY_CURRENT_USER, wide(key).as_ptr(), 0, std::ptr::null(), 0,
+                KEY_SET_VALUE, std::ptr::null(), &mut handle, std::ptr::null_mut())
+        } else {
+            RegOpenKeyExW(HKEY_CURRENT_USER, wide(key).as_ptr(), 0, KEY_SET_VALUE, &mut handle)
+        }
+    };
+    if status == 2 && value.is_none() { return Ok(()); }
+    if status != 0 { return Err(CommandError::new(503, "无法保存 Windows 启动设置。")); }
+    let status = unsafe {
+        if let Some(bytes) = value {
+            RegSetValueExW(handle, wide(name).as_ptr(), 0, kind, bytes.as_ptr(), bytes.len() as u32)
+        } else {
+            RegDeleteValueW(handle, wide(name).as_ptr())
+        }
+    };
+    unsafe { RegCloseKey(handle) };
+    if status != 0 && !(status == 2 && value.is_none()) {
+        return Err(CommandError::new(503, "无法保存 Windows 启动设置。"));
+    }
+    Ok(())
 }
 impl Settings {
     pub fn new(root: &Path) -> Self {
@@ -158,51 +216,28 @@ impl Settings {
     fn registration(&self) -> Result<Option<String>> {
         use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
         registry_read(
-            "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            STARTUP_RUN_KEY,
             &self.startup()?.0,
             HKEY_CURRENT_USER,
         )
     }
-    fn register(&self, value: Option<&str>) -> Result<()> {
+    fn approval(&self) -> Result<Option<Vec<u8>>> {
         use windows_sys::Win32::System::Registry::*;
-        let mut handle = std::ptr::null_mut();
-        let name = self.startup()?.0;
-        if unsafe {
-            RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run").as_ptr(),
-                0,
-                std::ptr::null(),
-                0,
-                KEY_SET_VALUE,
-                std::ptr::null(),
-                &mut handle,
-                std::ptr::null_mut(),
-            )
-        } != 0
-        {
-            return Err(CommandError::new(503, "无法保存 Windows 启动设置。"));
-        }
-        let result = if let Some(value) = value {
-            let value = wide(value);
-            unsafe {
-                RegSetValueExW(
-                    handle,
-                    wide(&name).as_ptr(),
-                    0,
-                    REG_SZ,
-                    value.as_ptr().cast(),
-                    (value.len() * 2) as u32,
-                )
-            }
-        } else {
-            unsafe { RegDeleteValueW(handle, wide(&name).as_ptr()) }
+        let Some((kind, value)) = registry_value(STARTUP_APPROVAL_KEY, &self.startup()?.0, HKEY_CURRENT_USER)? else {
+            return Ok(None);
         };
-        unsafe { RegCloseKey(handle) };
-        if result != 0 && !(value.is_none() && result == 2) {
-            return Err(CommandError::storage());
+        if kind != REG_BINARY || value.len() != 12 {
+            return Err(CommandError::new(503, "Windows 自启状态格式不正确，请在启动应用中核对。"));
         }
-        if self.registration()?.as_deref() != value {
+        Ok(Some(value))
+    }
+    fn register(&self, value: Option<&str>, approval: Option<&[u8]>) -> Result<()> {
+        use windows_sys::Win32::System::Registry::*;
+        let name = self.startup()?.0;
+        let bytes = value.map(|text| wide(text).into_iter().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+        registry_write(STARTUP_RUN_KEY, &name, REG_SZ, bytes.as_deref())?;
+        registry_write(STARTUP_APPROVAL_KEY, &name, REG_BINARY, approval)?;
+        if self.registration()?.as_deref() != value || self.approval()?.as_deref() != approval {
             return Err(CommandError::new(503, "无法确认 Windows 启动设置已保存。"));
         }
         Ok(())
@@ -210,17 +245,18 @@ impl Settings {
     pub fn read(&self) -> Result<Value> {
         let options = self.load()?;
         let registration = self.registration()?;
+        let approval = self.approval()?;
         let command = self.startup()?.1;
         let mut result = serde_json::to_value(&options).map_err(io_error)?;
         let revision = u64::from_str_radix(
             &crypto::digest(
-                serde_json::to_vec(&json!([result, registration, command])).map_err(io_error)?,
+                serde_json::to_vec(&json!([result, registration, command, approval])).map_err(io_error)?,
             )[..12],
             16,
         )
         .map_err(io_error)?
             + 1;
-        result["auto_start"] = json!(registration.as_deref() == Some(&command));
+        result["auto_start"] = json!(registration.as_deref() == Some(&command) && !startup_disabled(approval.as_deref()));
         result["startup_conflict"] = json!(registration
             .as_deref()
             .is_some_and(|value| value != command));
@@ -313,6 +349,8 @@ impl Settings {
             }
             options.browser_enabled = value;
         }
+        let old = self.registration()?;
+        let old_approval = self.approval()?;
         let temporary = self
             .path
             .with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
@@ -320,17 +358,20 @@ impl Settings {
             fs::create_dir_all(parent).map_err(io_error)?;
         }
         crypto::write_new(&temporary, &serde_json::to_vec(&options).map_err(io_error)?)?;
-        let old = self.registration()?;
         if let Some(enabled) = changes["auto_start"].as_bool() {
-            if let Err(error) = self.register(enabled.then(|| self.startup().unwrap().1).as_deref())
+            let command = self.startup()?.1;
+            if let Err(error) = self.register(enabled.then_some(command.as_str()), enabled.then_some(STARTUP_APPROVAL_ENABLED.as_slice()))
             {
+                let restored = self.register(old.as_deref(), old_approval.as_deref());
                 let _ = fs::remove_file(&temporary);
+                if restored.is_err() { return Err(CommandError::new(503, "自启设置保存及恢复失败，请在 Windows 启动应用中核对。")); }
                 return Err(error);
             }
         }
         if fs::rename(&temporary, &self.path).is_err() {
-            if values.contains_key("auto_start") {
-                let _ = self.register(old.as_deref());
+            if values.contains_key("auto_start") && self.register(old.as_deref(), old_approval.as_deref()).is_err() {
+                let _ = fs::remove_file(&temporary);
+                return Err(CommandError::new(503, "设置保存失败，原自启状态未能恢复，请在 Windows 启动应用中核对。"));
             }
             let _ = fs::remove_file(&temporary);
             return Err(CommandError::new(503, "设置保存失败，请检查本机权限。"));
@@ -769,6 +810,65 @@ mod tests {
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     };
+    struct StartupCleanup(String);
+    impl Drop for StartupCleanup {
+        fn drop(&mut self) {
+            use windows_sys::Win32::System::Registry::{REG_BINARY, REG_SZ};
+            let _ = registry_write(STARTUP_RUN_KEY, &self.0, REG_SZ, None);
+            let _ = registry_write(STARTUP_APPROVAL_KEY, &self.0, REG_BINARY, None);
+        }
+    }
+
+    #[test]
+    fn startup_approval_readback_reenable_and_failed_save_rollback() {
+        use windows_sys::Win32::System::Registry::REG_BINARY;
+        let home = std::env::temp_dir().join(format!("startup-approval-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&home).unwrap();
+        let source = home.to_string_lossy();
+        let settings_path = home.join("desktop-settings.json");
+        let _source = Variable::set("DBA_NATIVE_SOURCE_ROOT", Some(&source));
+        let _path = Variable::set("DBA_TAURI_DESKTOP_SETTINGS", Some(&settings_path.to_string_lossy()));
+        let mut settings = Settings::new(&home);
+        let (name, command) = settings.startup().unwrap();
+        let _cleanup = StartupCleanup(name.clone());
+        let mut files = Files::new(&home).unwrap();
+        assert_eq!(settings.read().unwrap()["auto_start"], false);
+        settings.register(Some(&command), None).unwrap();
+        assert_eq!(settings.read().unwrap()["auto_start"], true);
+        for (flag, enabled) in [(2, true), (3, false), (6, true), (7, false)] {
+            let before = settings.read().unwrap();
+            let mut marker = vec![flag, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            if !enabled { marker[4] = 42; }
+            registry_write(STARTUP_APPROVAL_KEY, &name, REG_BINARY, Some(&marker)).unwrap();
+            let state = settings.read().unwrap();
+            assert_eq!(state["auto_start"], enabled);
+            assert_eq!(state["startup_conflict"], false);
+            assert_ne!(before["revision"], state["revision"]);
+            assert!(settings.update(&json!({"auto_start":true}), before["revision"].as_i64(), &mut files).is_err());
+            let preserved = settings.update(&json!({"silent_start":true}), state["revision"].as_i64(), &mut files).unwrap();
+            assert_eq!(preserved["auto_start"], enabled);
+            assert_eq!(settings.approval().unwrap().as_deref(), Some(marker.as_slice()));
+            let restored = settings.update(&json!({"auto_start":true}), preserved["revision"].as_i64(), &mut files).unwrap();
+            assert_eq!(restored["auto_start"], true);
+            assert_eq!(settings.approval().unwrap().as_deref(), Some(STARTUP_APPROVAL_ENABLED.as_slice()));
+        }
+        let marker = [3, 0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0];
+        registry_write(STARTUP_APPROVAL_KEY, &name, REG_BINARY, Some(&marker)).unwrap();
+        let permissions = fs::metadata(&settings.path).unwrap().permissions();
+        let mut read_only = permissions.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&settings.path, read_only).unwrap();
+        let before = settings.read().unwrap();
+        assert!(settings.update(&json!({"auto_start":true}), before["revision"].as_i64(), &mut files).is_err());
+        assert_eq!(settings.registration().unwrap().as_deref(), Some(command.as_str()));
+        assert_eq!(settings.approval().unwrap().as_deref(), Some(marker.as_slice()));
+        fs::set_permissions(&settings.path, permissions).unwrap();
+        let before = settings.read().unwrap();
+        let disabled = settings.update(&json!({"auto_start":false}), before["revision"].as_i64(), &mut files).unwrap();
+        assert_eq!(disabled["auto_start"], false);
+        assert!(settings.registration().unwrap().is_none() && settings.approval().unwrap().is_none());
+    }
+
     struct Variable {
         key: &'static str,
         previous: Option<std::ffi::OsString>,

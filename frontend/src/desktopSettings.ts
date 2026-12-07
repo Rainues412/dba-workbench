@@ -31,5 +31,5 @@ export const desktopSettingsApi = {
 };
 
 export function useDesktopSettings(enabled: boolean) {
-  return useQuery({ queryKey: ["desktop", "settings"], queryFn: ({ signal }) => desktopSettingsApi.read(signal), enabled });
+  return useQuery({ queryKey: ["desktop", "settings"], queryFn: ({ signal }) => desktopSettingsApi.read(signal), enabled, refetchOnWindowFocus: "always" });
 }

@@ -50,6 +50,9 @@ def _run_smoke(directory: Path):
         def read(self):
             return None
 
+        def approval(self):
+            return None
+
     desktop.WindowsStartup = IsolatedStartup
     desktop._tray_icon_path = lambda: directory / "test-icon.ico"
     Path(os.environ["DBA_DESKTOP_SETTINGS_FILE"]).write_text(json.dumps({"silent_start": True, "close_to_tray": True}), encoding="utf-8")

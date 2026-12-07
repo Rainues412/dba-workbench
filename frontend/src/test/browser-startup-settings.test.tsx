@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkbenchSettings } from "../components/WorkbenchSettings";
 import type { DesktopSettings } from "../desktopSettings";
+import { listenForAppFocus } from "../api/focusRefresh";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 function harness(overrides: Partial<DesktopSettings> = {}, update?: (changes: Record<string, unknown>) => Promise<Response>, browserRequest?: (path: string) => Promise<Response>) {
@@ -32,6 +33,31 @@ function harness(overrides: Partial<DesktopSettings> = {}, update?: (changes: Re
   fireEvent.click(screen.getByRole("button", { name: "窗口与启动" }));
   return fetcher;
 }
+
+it("refreshes an externally disabled startup setting on return and reenables it with the current revision", async () => {
+  focusManager.setEventListener(listenForAppFocus);
+  try {
+    const fetcher = harness({ auto_start: true });
+    const toggle = await screen.findByRole("switch", { name: "开机自启" });
+    expect(toggle).toBeChecked();
+    let external: DesktopSettings = { auto_start: false, silent_start: false, close_to_tray: true, native_window: true, startup_conflict: false, revision: 10 };
+    const original = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (path, init) => {
+      if (path === "/api/desktop/settings") {
+        if (init?.method === "PUT") external = { ...external, ...JSON.parse(String(init.body)), revision: external.revision + 1 };
+        return Response.json(external);
+      }
+      return original(path, init);
+    });
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    await waitFor(() => expect(toggle).toBeEnabled());
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    const put = fetcher.mock.calls.find(([, init]) => init?.method === "PUT")!;
+    expect(new Headers(put[1]?.headers).get("If-Match")).toBe("10");
+  } finally { focusManager.setEventListener(() => () => {}); }
+});
 
 it("places browser access under window and startup and defaults it to off", async () => {
   harness();
