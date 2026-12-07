@@ -168,7 +168,7 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
           {windowSettings.isError && <p role="alert">无法读取窗口与启动设置。<button type="button" className="button" onClick={() => void windowSettings.refetch()}>重新读取</button></p>}
           {windowSettings.data && <>
             {([
-              ["auto_start", "开机启动", windowSettings.data.startup_conflict ? "启动项指向其他位置，请先在 Windows 中核对。" : "登录当前 Windows 账户后自动运行。"],
+              ["auto_start", "开机自启", windowSettings.data.startup_conflict ? "启动项指向其他位置，请先在 Windows 中核对。" : "登录当前 Windows 账户后自动运行。"],
               ["silent_start", "静默启动", "启动时仅显示托盘图标，可从托盘或再次打开软件显示窗口。"],
               ["close_to_tray", "关闭时最小化到托盘", windowSettings.data.native_window ? "开启后，关闭窗口仍在后台运行；关闭此选项后将退出软件。" : "此选项需要使用桌面窗口；浏览器模式请从托盘退出软件。"],
             ] as const).map(([name, label, detail]) => <label className="preference-row" key={name}>

@@ -55,7 +55,7 @@ def test_window_startup_settings_persist_and_report_save_errors(live_server, tmp
             page.locator(".sidebar-foot").get_by_role("button", name="设置", exact=True).click()
             dialog = page.get_by_role("dialog", name="设置", exact=True)
             dialog.get_by_role("button", name="窗口与启动", exact=True).click()
-            auto = dialog.get_by_role("switch", name="开机启动", exact=True)
+            auto = dialog.get_by_role("switch", name="开机自启", exact=True)
             silent = dialog.get_by_role("switch", name="静默启动", exact=True)
             close = dialog.get_by_role("switch", name="关闭时最小化到托盘", exact=True)
             expect(auto).not_to_be_checked()
