@@ -177,3 +177,41 @@ it("removes an installed inactive component and keeps the entry visible afterwar
   expect(remove).toBeVisible();
   expect(remove).toBeDisabled();
 });
+
+it("shows ordinary preference success above the footer and clears it automatically", async () => {
+  harness();
+  fireEvent.click(screen.getByRole("button", { name: "外观与阅读" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "界面密度" }), { target: { value: "comfortable" } });
+  const result = await screen.findByText("已保存");
+  expect(result).toHaveClass("settings-toast");
+  expect(result.closest("footer")).toBeNull();
+  await waitFor(() => expect(screen.queryByText("已保存")).not.toBeInTheDocument(), { timeout: 2400 });
+});
+
+it("keeps startup save failures beside the initiating row and leaves the control available for retry", async () => {
+  harness({}, async () => Response.json({ detail: "启动设置写入失败" }, { status: 503 }));
+  const toggle = await screen.findByRole("switch", { name: "开机自启" });
+  fireEvent.click(toggle);
+  const error = await screen.findByRole("alert");
+  expect(error).toHaveTextContent("启动设置写入失败");
+  expect(error.closest(".settings-operation")).toContainElement(toggle);
+  await waitFor(() => expect(toggle).toBeEnabled());
+  expect(toggle).not.toBeChecked();
+});
+
+it.each(["开机自启", "静默启动", "关闭时最小化到托盘", "浏览器访问"])("keeps %s content stable while its switch saves", async (name) => {
+  let finish!: (response: Response) => void;
+  harness({}, () => new Promise((resolve) => { finish = resolve; }));
+  const toggle = await screen.findByRole("switch", { name });
+  const row = toggle.closest(".preference-row")!;
+  const description = row.textContent;
+  const details = row.querySelectorAll("small").length;
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).toHaveAttribute("aria-busy", "true"));
+  expect(toggle).toBeDisabled();
+  expect(row.textContent).toBe(description);
+  expect(row.querySelectorAll("small")).toHaveLength(details);
+  expect(screen.queryByText("正在保存…")).not.toBeInTheDocument();
+  finish(Response.json({ auto_start: false, silent_start: false, close_to_tray: true, native_window: true, startup_conflict: false, revision: 10, supports_browser_mode: true, browser_enabled: false, browser_component_ready: false }));
+  await waitFor(() => expect(toggle).not.toHaveAttribute("aria-busy"));
+});

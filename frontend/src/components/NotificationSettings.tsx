@@ -48,7 +48,8 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
   const [lookupPending, setLookupPending] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [errorScope, setErrorScope] = useState("time");
+  const [pendingAction, setPendingAction] = useState("");
   const [testId, setTestId] = useState<number>();
   const [dingTestId, setDingTestId] = useState<number>();
   const [secretVisible, setSecretVisible] = useState(false);
@@ -71,7 +72,6 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
   const testStatus = useQuery(resultQuery(testId));
   const dingStatus = useQuery(resultQuery(dingTestId));
   useEffect(() => { if (settings.data && !draft) setDraft(draftOf(settings.data)); }, [settings.data, draft]);
-  useEffect(() => { if (!saved) return; const timer = window.setTimeout(() => setSaved(false), 1800); return () => window.clearTimeout(timer); }, [saved]);
   if (settings.isPending || (!draft && !settings.isError)) return <p role="status">正在读取通知设置…</p>;
   if (settings.isError || !draft) return <p role="alert">无法读取通知设置。<button className="button" onClick={() => void settings.refetch()}>重试</button></p>;
   const current = draft;
@@ -83,6 +83,7 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
   const dirty = Boolean(settings.data && (current.client_id !== settings.data.client_id || current.robot_code !== settings.data.robot_code || current.phone.trim() !== (settings.data.phone ?? "") || current.client_secret));
   const dirtyDing = dirty || current.dingtalk_enabled !== settings.data?.dingtalk_enabled;
   const test = testStatus.data;
+  const windowsTest = testId !== undefined && testId !== dingTestId && !test?.draft_test && (!test || test.channel === "windows");
   const dingPassed = dingTestId !== undefined && dingStatus.data?.state === "sent";
   const dingPending = dingTestId !== undefined && !dingStatus.isError && (!dingStatus.data || ["pending", "sending"].includes(dingStatus.data.state));
   const binding = current.phone.trim() !== (settings.data?.phone ?? "") || !settings.data?.user_id || current.client_id.trim() !== settings.data?.client_id;
@@ -90,7 +91,7 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
   const completeDing = Boolean(current.client_id.trim() && current.robot_code.trim() && recipientReady && (current.client_secret || (settings.data?.secret_set && current.client_id.trim() === settings.data.client_id)));
   const dingResult = dingStatus.data;
   const dingFeedbackError = current.dingtalk_enabled && dingTestId !== undefined && (dingStatus.isError || dingResult?.state === "failed");
-  const dingFeedback = saved ? "已保存" : !current.dingtalk_enabled ? "" : lookupPending ? "正在查询接收人…"
+  const dingFeedback = !current.dingtalk_enabled ? "" : lookupPending ? "正在查询接收人…"
     : dingStatus.isError && dingTestId !== undefined ? "无法读取测试结果"
     : dingPassed ? dirtyDing ? "测试通过，待保存" : "测试通过"
     : dingTestId !== undefined && dingResult ? `${stateLabel(dingResult)}${dingResult.error ? `：${dingResult.error}` : ""}`
@@ -100,14 +101,14 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
     const credential = ["client_id", "client_secret", "robot_code", "phone"].includes(key);
     if (credential && credentialsDisabled) return;
     if (key === "client_secret") { revealRequest.current?.abort(); revealRequest.current = undefined; setRevealedSecret(""); }
-    setDraft({ ...current, [key]: value }); setSaved(false);
+    setDraft({ ...current, [key]: value });
     if (credential) setDingTestId(undefined);
   }
   async function toggleSecret() {
     if (secretVisible || revealRequest.current) { hideSecret(); return; }
     if (current.client_secret) { setSecretVisible(true); return; }
     if (!savedSecretAvailable) return;
-    const request = new AbortController(); revealRequest.current = request; setError("");
+    const request = new AbortController(); revealRequest.current = request; setError(""); setErrorScope("dingtalk");
     try {
       const result = await api<{ client_secret: string }>(`${root}/settings/reveal-secret`, { method: "POST", revision: settings.data!.revision, signal: request.signal });
       if (request.signal.aborted) return;
@@ -130,22 +131,22 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
   }
   async function save(event: FormEvent) {
     event.preventDefault(); if (inFlight.current || !current.dingtalk_enabled || !dingPassed || !dirtyDing) return;
-    inFlight.current = true; setBusy(true); setError(""); setSaved(false);
+    inFlight.current = true; setBusy(true); setPendingAction("save-dingtalk"); setErrorScope("dingtalk"); setError("");
     try {
       const { revision, client_id, client_secret, robot_code } = current;
       const changes = { dingtalk_enabled: true, client_id, client_secret, robot_code, test_delivery_id: dingTestId };
       const next = await api<Settings>(`${root}/settings`, { method: "PUT", revision, body: jsonBody(changes) });
-      client.setQueryData(["notifications", "settings"], next); setDraft(draftOf(next)); setDingTestId(undefined); setSaved(true);
+      client.setQueryData(["notifications", "settings"], next); setDraft(draftOf(next)); setDingTestId(undefined); onPreferenceSaved?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "保存失败，请重试。");
       if (cause instanceof ApiError && cause.status === 422) setDingTestId(undefined);
       await refreshConflict(cause);
     }
-    finally { inFlight.current = false; setBusy(false); }
+    finally { inFlight.current = false; setBusy(false); setPendingAction(""); }
   }
   async function send(channel: string, retryId?: number) {
     if (inFlight.current) return;
-    inFlight.current = true; setBusy(true); setError(""); setTestId(undefined);
+    inFlight.current = true; setBusy(true); setPendingAction(channel); setErrorScope(retryId ? "history" : channel); setError(""); setTestId(undefined);
     try {
       const configuration = channel === "dingtalk" && !retryId ? { client_id: current.client_id, client_secret: current.client_secret, robot_code: current.robot_code, user_id: settings.data!.user_id } : undefined;
       if (configuration) setDingTestId(undefined);
@@ -156,13 +157,14 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
       const next = await api<{ id: number }>(url, { method: "POST", ...(bind ? { revision: current.revision } : {}), body: jsonBody(payload) });
       setTestId(next.id); if (configuration) setDingTestId(next.id); await history.refetch();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "提交失败，请重试。"); await refreshConflict(cause); }
-    finally { inFlight.current = false; setBusy(false); setLookupPending(false); }
+    finally { inFlight.current = false; setBusy(false); setLookupPending(false); setPendingAction(""); }
   }
   async function savePreference(changes: Partial<Pick<Settings, "windows_enabled" | "dingtalk_enabled" | "notify_time">>) {
     if (inFlight.current) return;
     const applyTime = changes.notify_time !== undefined;
     if (applyTime && (!timeChanged || !timeValid)) return;
-    inFlight.current = true; setBusy(true); setError("");
+    inFlight.current = true; setBusy(true); setErrorScope(applyTime ? "time" : changes.windows_enabled !== undefined ? "windows" : "dingtalk"); setError("");
+    setPendingAction(applyTime ? "apply-time" : changes.windows_enabled !== undefined ? "windows_enabled" : "dingtalk_enabled");
     if (applyTime) setApplyingTime(true);
     try {
       const next = await api<Settings>(`${root}/settings`, { method: "PUT", revision: current.revision, body: jsonBody(changes) });
@@ -173,7 +175,7 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "设置保存失败，请重试。");
       await refreshConflict(cause);
-    } finally { inFlight.current = false; setBusy(false); setApplyingTime(false); }
+    } finally { inFlight.current = false; setBusy(false); setApplyingTime(false); setPendingAction(""); }
   }
   return <div className="notification-settings">
     {!settings.data?.worker_available && <p role="alert">通知后台未运行，请启动原生桌面工作台。</p>}
@@ -183,21 +185,27 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
         <div className="notification-time-control">
           <input id={`${formId}-time`} aria-label="每天提醒时间" type="time" value={reminderTime} aria-invalid={!timeValid || undefined} disabled={busy}
             onChange={(e) => setTimeDraft(e.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
-          {timeChanged && <button type="button" className="notification-time-apply" disabled={busy || !timeValid} aria-busy={applyingTime}
-            onClick={() => void savePreference({ notify_time: reminderTime })}>{applyingTime ? "应用中" : "应用"}</button>}
+          {timeChanged && <button type="button" className="notification-time-apply" aria-label={applyingTime ? "应用中" : "应用"} disabled={busy || !timeValid} aria-busy={applyingTime}
+            onClick={() => void savePreference({ notify_time: reminderTime })}>应用</button>}
         </div>
       </div>
       <p className="notification-policy">截止前一天、当天及逾期每天提醒，驻留托盘时发送，当日漏发会补发</p>
+      {error && errorScope === "time" && <p className="notification-feedback" role="alert">{error}</p>}
       <section className="notification-channel notification-channel-windows" aria-label="Windows 通知设置">
         <div className="notification-channel-heading"><strong>Windows 通知</strong><div className="notification-channel-actions">
-          <button type="button" className="notification-test" disabled={busy || !settings.data?.worker_available || !current.windows_enabled} onClick={() => void send("windows")}>发送测试通知</button>
-          <span className="notification-control-divider" aria-hidden="true" />
-          <PreferenceToggle label="Windows 通知" checked={current.windows_enabled} disabled={busy} onChange={(enabled) => void savePreference({ windows_enabled: enabled })} />
+          {windowsTest && !testStatus.isError && test?.state !== "failed" && <span className={`notification-test-result${test?.state === "sent" ? " notification-test-success" : ""}`} role="status">
+            {test?.state === "sent" && <CheckCircle2 aria-hidden="true" />}<span>{test ? stateLabel(test) : "等待发送"}</span>
+          </span>}
+          <button type="button" className="notification-test" aria-label="发送测试通知" aria-busy={pendingAction === "windows"} disabled={busy || !settings.data?.worker_available || !current.windows_enabled} onClick={() => void send("windows")}>发送测试</button>
+          <PreferenceToggle label="Windows 通知" checked={current.windows_enabled} busy={pendingAction === "windows_enabled"} disabled={busy} onChange={(enabled) => void savePreference({ windows_enabled: enabled })} />
         </div></div>
+        {error && errorScope === "windows" && <p className="notification-feedback" role="alert">{error}</p>}
+        {windowsTest && testStatus.isError && <p className="notification-feedback" role="alert">无法读取测试结果。<button type="button" className="notification-test" onClick={() => void testStatus.refetch()}>重试</button></p>}
+        {windowsTest && test?.state === "failed" && <p className="notification-feedback" role="alert">{stateLabel(test)}{test.error ? `：${test.error}` : ""}</p>}
       </section>
       <section className="notification-channel" aria-label="钉钉通知设置">
         <div className="notification-channel-heading"><strong>钉钉通知</strong><div className="notification-channel-actions">
-          <PreferenceToggle label="钉钉通知" checked={current.dingtalk_enabled} disabled={busy} onChange={(enabled) => void savePreference({ dingtalk_enabled: enabled })} />
+          <PreferenceToggle label="钉钉通知" checked={current.dingtalk_enabled} busy={pendingAction === "dingtalk_enabled"} disabled={busy} onChange={(enabled) => void savePreference({ dingtalk_enabled: enabled })} />
         </div></div>
         <p className="notification-policy">机器人应用需开通 qyapi_robot_sendmsg、qyapi_get_member_by_mobile 权限</p>
         <fieldset className="notification-credentials" aria-label="钉钉应用机器人" disabled={credentialsDisabled} inert={!current.dingtalk_enabled}>
@@ -210,20 +218,21 @@ export function NotificationSettings({ onPreferenceSaved }: { onPreferenceSaved?
           <label>接收手机号<input disabled={credentialsDisabled} type="tel" autoComplete="off" maxLength={32} placeholder={settings.data?.phone_unavailable ? "手机号无法解密，请重新填写" : settings.data?.user_id ? "已绑定，填写手机号可补全或更换" : "填写接收手机号"} value={current.phone} onChange={(e) => change("phone", e.target.value)} /></label>
         </fieldset>
         <div className="notification-config-actions">
-          <div className={`notification-config-status${saved || dingPassed ? " notification-config-success" : ""}`} role={dingFeedbackError ? "alert" : "status"}>
-            {(saved || (current.dingtalk_enabled && dingPassed)) && <CheckCircle2 size={14} aria-hidden="true" />}<span>{dingFeedback}</span>
+          <div className={`notification-config-status notification-test-result${dingPassed ? " notification-test-success" : ""}`} role={dingFeedbackError ? "alert" : "status"}>
+            {(current.dingtalk_enabled && dingPassed) && <CheckCircle2 size={14} aria-hidden="true" />}<span>{dingFeedback}</span>
             {current.dingtalk_enabled && dingTestId !== undefined && dingStatus.isError && <button type="button" className="notification-test" onClick={() => void dingStatus.refetch()}>重试</button>}
           </div>
           <div className="notification-config-buttons">
-            <button type="button" className="button" aria-label="发送测试消息" disabled={busy || dingPending || !settings.data?.worker_available || !current.dingtalk_enabled || !completeDing} onClick={() => void send("dingtalk")}>{lookupPending ? "查询中…" : dingPending ? "发送中…" : "发送测试消息"}</button>
-            <button type="submit" className="button primary" disabled={busy || !current.dingtalk_enabled || !dirtyDing || !dingPassed} title={!current.dingtalk_enabled ? "请先开启钉钉通知" : !dingPassed ? "测试通过后即可保存" : !dirtyDing ? "配置未修改" : undefined}>保存</button>
+            <button type="button" className="button" aria-label="发送测试消息" aria-busy={pendingAction === "dingtalk" || dingPending} disabled={busy || dingPending || !settings.data?.worker_available || !current.dingtalk_enabled || !completeDing} onClick={() => void send("dingtalk")}>发送测试消息</button>
+            <button type="submit" className="button primary" aria-label="保存" aria-busy={pendingAction === "save-dingtalk"} disabled={busy || !current.dingtalk_enabled || !dirtyDing || !dingPassed} title={!current.dingtalk_enabled ? "请先开启钉钉通知" : !dingPassed ? "测试通过后即可保存" : !dirtyDing ? "配置未修改" : undefined}>保存</button>
           </div>
         </div>
+        {error && errorScope === "dingtalk" && <p className="notification-feedback" role="alert">{error}</p>}
       </section>
     </form>
-    {error && <p className="notification-feedback" role="alert">{error}</p>}
-    {testId !== dingTestId && !test?.draft_test && testStatus.isError && <p role="alert">无法读取测试结果。<button type="button" className="button" onClick={() => void testStatus.refetch()}>重试</button></p>}
-    {testId && testId !== dingTestId && !test?.draft_test && !testStatus.isError && <p className="notification-feedback" role={test?.state === "failed" ? "alert" : "status"}>{test ? stateLabel(test) : "等待发送"}{test?.error ? `：${test.error}` : ""}</p>}
+    {error && errorScope === "history" && <p className="notification-feedback" role="alert">{error}</p>}
+    {!windowsTest && testId !== dingTestId && !test?.draft_test && testStatus.isError && <p role="alert">无法读取测试结果。<button type="button" className="button" onClick={() => void testStatus.refetch()}>重试</button></p>}
+    {!windowsTest && testId && testId !== dingTestId && !test?.draft_test && !testStatus.isError && <p className="notification-feedback" role={test?.state === "failed" ? "alert" : "status"}>{test ? stateLabel(test) : "等待发送"}{test?.error ? `：${test.error}` : ""}</p>}
     <details className="notification-history"><summary>最近发送记录{history.data && !history.isError && <span className="notification-history-count"> · {history.data.length} 条</span>}</summary>
       {history.isError ? <p role="alert">无法读取发送记录。<button className="button" onClick={() => void history.refetch()}>重试</button></p>
         : history.isPending ? <p className="muted" role="status">正在读取发送记录…</p>

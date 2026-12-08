@@ -37,11 +37,14 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
   const [section, setSection] = useState<Section>("appearance");
   const [query, setQuery] = useState("");
   const [savedAt, setSavedAt] = useState(0);
+  const [savedMessage, setSavedMessage] = useState("已保存");
   const [error, setError] = useState("");
+  const [errorTarget, setErrorTarget] = useState("");
   const [autoBusy, setAutoBusy] = useState(false);
   const [changing, setChanging] = useState(false);
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [windowBusy, setWindowBusy] = useState(false);
+  const [windowTarget, setWindowTarget] = useState("");
   const [browserPending, setBrowserPending] = useState<"pick" | "open" | "remove" | null>(null);
   const browserBusy = browserPending !== null;
   const [extraBrowser, setExtraBrowser] = useState<BrowserChoice | null>(null);
@@ -81,13 +84,17 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
     return () => window.clearTimeout(timer);
   }, [savedAt]);
 
-  function markSaved() { setError(""); setSavedAt(Date.now()); }
+  function markSaved(message = "已保存") { setError(""); setSavedMessage(message); setSavedAt(Date.now()); }
+  function feedback(target: string) { return error && errorTarget === target ? <p className="settings-error" role="alert">{error}</p> : null; }
   function update(key: Preference, value: string) {
+    setErrorTarget(key);
     try { savePreference(key, value); markSaved(); }
     catch { setSavedAt(0); setError("无法保存偏好，请检查本地存储后重试。"); }
   }
   async function saveWindow(changes: DesktopChanges) {
     if (!windowSettings.data || windowBusy) return;
+    const target = Object.keys(changes)[0];
+    setWindowTarget(target); setErrorTarget(target);
     setWindowBusy(true); setError(""); setSavedAt(0);
     try {
       client.setQueryData(["desktop", "settings"], await desktopSettingsApi.update(changes, windowSettings.data.revision));
@@ -95,23 +102,23 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "窗口与启动设置保存失败。");
       void windowSettings.refetch();
-    } finally { setWindowBusy(false); setComponentProgress(null); }
+    } finally { setWindowBusy(false); setWindowTarget(""); setComponentProgress(null); }
   }
   function updateWindow(name: "auto_start" | "silent_start" | "close_to_tray", enabled: boolean) { return saveWindow({ [name]: enabled }); }
   async function browserAction(action: "pick" | "open" | "remove") {
     if (browserBusy || windowBusy) return;
-    setBrowserPending(action); setError("");
+    setBrowserPending(action); setErrorTarget("browser"); setError("");
     try {
       if (action === "pick") {
         const picked = await desktopSettingsApi.pickBrowser();
         if (picked) { setExtraBrowser(picked); await saveWindow({ browser_path: picked.path }); }
-      } else if (action === "open") await desktopSettingsApi.openBrowser();
-      else client.setQueryData(["desktop", "settings"], await desktopSettingsApi.removeComponent());
+      } else if (action === "open") { await desktopSettingsApi.openBrowser(); markSaved("工作台已打开"); }
+      else { client.setQueryData(["desktop", "settings"], await desktopSettingsApi.removeComponent()); markSaved("浏览器服务组件已移除"); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "浏览器操作失败，请重试。"); }
     finally { setBrowserPending(null); }
   }
   async function setAutoUnlock(enabled: boolean) {
-    setAutoBusy(true); setError("");
+    setAutoBusy(true); setErrorTarget("auto-unlock"); setError("");
     try {
       client.setQueryData(["vault", "auto-status"], await desktopVaultApi.setAutoUnlock(enabled));
       markSaved();
@@ -120,6 +127,7 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
   }
   async function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setErrorTarget("password");
     const data = new FormData(event.currentTarget);
     const next = String(data.get("new_password") ?? "");
     if (Array.from(next).length < MIN_VAULT_MASTER_PASSWORD_LENGTH) {
@@ -152,16 +160,16 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
       <section className="preferences-content" key={active}>
         {!active && <p role="status">没有匹配的设置。</p>}
         {active === "appearance" && <><h3>外观与阅读</h3>
-          <SelectPreference label="界面密度" name="density" options={[["compact", "紧凑"], ["comfortable", "舒适"]]} onUpdate={update} />
-          <SelectPreference label="导航栏位置" name="navigation" options={[["left", "左侧"], ["right", "右侧"], ["top", "顶部"], ["bottom", "底部"]]} onUpdate={update} />
-          <SelectPreference label="代码字号" name="codeSize" options={[["0", "默认 14 px"], ...[12, 13, 14, 15, 16, 17, 18].map((size) => [String(size), `${size} px`] as const)]} onUpdate={update} />
-          <TogglePreference label="代码自动换行" name="codeWrap" onUpdate={update} />
-          <TogglePreference label="显示代码行号" name="lineNumbers" onUpdate={update} />
-          <TogglePreference label="减少动态效果" name="reduceMotion" onUpdate={update} />
+          <SelectPreference label="界面密度" name="density" options={[["compact", "紧凑"], ["comfortable", "舒适"]]} onUpdate={update} error={errorTarget === "density" ? error : ""} />
+          <SelectPreference label="导航栏位置" name="navigation" options={[["left", "左侧"], ["right", "右侧"], ["top", "顶部"], ["bottom", "底部"]]} onUpdate={update} error={errorTarget === "navigation" ? error : ""} />
+          <SelectPreference label="代码字号" name="codeSize" options={[["0", "默认 14 px"], ...[12, 13, 14, 15, 16, 17, 18].map((size) => [String(size), `${size} px`] as const)]} onUpdate={update} error={errorTarget === "codeSize" ? error : ""} />
+          <TogglePreference label="代码自动换行" name="codeWrap" onUpdate={update} error={errorTarget === "codeWrap" ? error : ""} />
+          <TogglePreference label="显示代码行号" name="lineNumbers" onUpdate={update} error={errorTarget === "lineNumbers" ? error : ""} />
+          <TogglePreference label="减少动态效果" name="reduceMotion" onUpdate={update} error={errorTarget === "reduceMotion" ? error : ""} />
         </>}
         {active === "workspace" && <><h3>工作区</h3>
-          <TogglePreference label="常用脚本自动置顶" detail="近 30 天使用至少 3 次，最多 5 个。" name="autoPinScripts" onUpdate={update} />
-          <TogglePreference label="显示文档信息" name="showDocumentInfo" onUpdate={update} />
+          <TogglePreference label="常用脚本自动置顶" detail="近 30 天使用至少 3 次，最多 5 个。" name="autoPinScripts" onUpdate={update} error={errorTarget === "autoPinScripts" ? error : ""} />
+          <TogglePreference label="显示文档信息" name="showDocumentInfo" onUpdate={update} error={errorTarget === "showDocumentInfo" ? error : ""} />
         </>}
         {active === "window" && <><h3>窗口与启动</h3>
           {windowSettings.isPending && <p role="status">正在读取窗口与启动设置…</p>}
@@ -171,18 +179,21 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
               ["auto_start", "开机自启", windowSettings.data.startup_conflict ? "启动项指向其他位置，请先在 Windows 中核对。" : "登录当前 Windows 账户后自动运行。"],
               ["silent_start", "静默启动", "启动时仅显示托盘图标，可从托盘或再次打开软件显示窗口。"],
               ["close_to_tray", "关闭时最小化到托盘", windowSettings.data.native_window ? "开启后，关闭窗口仍在后台运行；关闭此选项后将退出软件。" : "此选项需要使用桌面窗口；浏览器模式请从托盘退出软件。"],
-            ] as const).map(([name, label, detail]) => <label className="preference-row" key={name}>
+            ] as const).map(([name, label, detail]) => <div className="settings-operation" key={name}><label className="preference-row" aria-busy={windowBusy && windowTarget === name}>
               <span><strong>{label}</strong><small>{detail}</small></span>
-              <Toggle label={label} checked={windowSettings.data[name]}
+              <Toggle label={label} checked={windowSettings.data[name]} busy={windowBusy && windowTarget === name}
                 disabled={windowBusy || windowSettings.isFetching || (name === "auto_start" && windowSettings.data.startup_conflict) || (name === "close_to_tray" && !windowSettings.data.native_window)}
                 onChange={(enabled) => void updateWindow(name, enabled)} />
-            </label>)}
+            </label>{feedback(name)}</div>)}
             {windowSettings.data.supports_browser_mode && <section className="browser-access-settings" aria-label="浏览器访问设置">
-              <label className="preference-row"><span><strong>浏览器访问</strong><small>开启后，下次启动使用浏览器。{!windowSettings.data.browser_component_ready && "首次开启需下载组件。"}</small></span>
-                <Toggle label="浏览器访问" checked={Boolean(windowSettings.data.browser_enabled)} disabled={windowBusy || browserBusy || windowSettings.isFetching}
+              <label className="preference-row"><span><strong>浏览器访问</strong><small className="browser-access-description">
+                <span style={windowBusy && windowTarget === "browser_enabled" && componentProgress ? { visibility: "hidden" } : undefined}>开启后，下次启动使用浏览器。{!windowSettings.data.browser_component_ready && "首次开启需下载组件。"}</span>
+                {windowBusy && windowTarget === "browser_enabled" && componentProgress && <span className="browser-component-progress" role="status">{componentProgress.phase === "downloading" ? `正在下载组件${componentProgress.total ? ` ${Math.floor(componentProgress.received / componentProgress.total * 100)}%` : "…"}` : componentProgress.phase === "verifying" ? "正在校验组件…" : "正在安装组件…"}</span>}
+              </small></span>
+                <Toggle label="浏览器访问" checked={Boolean(windowSettings.data.browser_enabled)} busy={windowBusy && windowTarget === "browser_enabled"} disabled={windowBusy || browserBusy || windowSettings.isFetching}
                   onChange={(enabled) => void saveWindow({ browser_enabled: enabled })} />
               </label>
-              {windowBusy && <p className="browser-access-feedback" role="status">{componentProgress?.phase === "downloading" ? `正在下载组件${componentProgress.total ? ` ${Math.floor(componentProgress.received / componentProgress.total * 100)}%` : "…"}` : componentProgress?.phase === "verifying" ? "正在校验组件…" : componentProgress?.phase === "installing" ? "正在安装组件…" : "正在保存…"}</p>}
+              {feedback("browser_enabled")}
               {windowSettings.data.browser_error && <p className="browser-access-feedback" role="alert">{windowSettings.data.browser_error}</p>}
               {windowSettings.data.browser_enabled && <>
                 <div className="preference-row browser-choice-row"><label htmlFor="workbench-browser">浏览器</label><div className="browser-choice-controls">
@@ -191,13 +202,15 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
                     {browserChoices.map((browser) => <option key={browser.path} value={browser.path}>{browser.path ? browser.name : "系统默认"}</option>)}
                     <option value="__pick_browser__">其他浏览器…</option>
                   </select>
-                  <button type="button" className="button browser-open-button" aria-busy={browserPending === "open"} disabled={windowBusy || browserBusy} onClick={() => void browserAction("open")}>{browserPending === "open" ? "正在打开…" : "打开工作台"}<ArrowUpRight aria-hidden="true" /></button>
+                  <button type="button" className="button browser-open-button" aria-label={browserPending === "open" ? "正在打开…" : "打开工作台"} aria-busy={browserPending === "open"} disabled={windowBusy || browserBusy} onClick={() => void browserAction("open")}>打开工作台<ArrowUpRight aria-hidden="true" /></button>
                 </div></div>
+                {feedback("browser_path")}
                 {browsers.isError && <p role="alert">无法读取浏览器列表。<button type="button" className="button" onClick={() => void browsers.refetch()}>重试</button></p>}
               </>}
               <div className="browser-component-actions"><span title={componentRemovalReason}>
-                <button type="button" className="browser-text-action" aria-label="移除浏览器服务组件" aria-description={componentRemovalReason} disabled={windowBusy || browserBusy || windowSettings.isFetching || Boolean(componentRemovalReason)} onClick={() => void browserAction("remove")}><Trash2 aria-hidden="true" />移除组件</button>
+                <button type="button" className="browser-text-action" aria-label="移除浏览器服务组件" aria-description={componentRemovalReason} aria-busy={browserPending === "remove"} disabled={windowBusy || browserBusy || windowSettings.isFetching || Boolean(componentRemovalReason)} onClick={() => void browserAction("remove")}><Trash2 aria-hidden="true" />移除组件</button>
               </span></div>
+              {feedback("browser")}
             </section>}
           </>}
         </>}
@@ -206,20 +219,22 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
           <label className="preference-row"><span><strong>在这台电脑上自动解锁</strong><small>使用此 Windows 账户的人可自动访问保险箱。</small>
             {!unlocked && !auto.data?.enabled && <small>请先使用主密码解锁，再开启此选项。</small>}
             {auto.isError && <small role="alert">无法读取本机自动解锁设置。</small>}
-          </span><Toggle label="在这台电脑上自动解锁" checked={Boolean(auto.data?.enabled)}
+          </span><Toggle label="在这台电脑上自动解锁" checked={Boolean(auto.data?.enabled)} busy={autoBusy}
             disabled={autoBusy || !auto.data?.available || (!unlocked && !auto.data?.enabled)} onChange={(enabled) => void setAutoUnlock(enabled)} /></label>
+          {feedback("auto-unlock")}
           <SelectPreference label="闲置时自动锁定" detail="锁定后需输入主密码。" name="idleMinutes"
-            options={[["0", "不自动锁定"], ["15", "15 分钟"], ["30", "30 分钟"], ["120", "2 小时"]]} onUpdate={update} />
+            options={[["0", "不自动锁定"], ["15", "15 分钟"], ["30", "30 分钟"], ["120", "2 小时"]]} onUpdate={update} error={errorTarget === "idleMinutes" ? error : ""} />
           <div className="preference-row"><strong>修改主密码</strong><button type="button" className="button" onClick={() => { setChanging((value) => !value); setError(""); }}>{changing ? "取消修改" : "修改"}</button></div>
           {changing && <form className="stack settings-password-form" onSubmit={changePassword}>
             <label>当前主密码<input autoFocus name="current_password" type="password" autoComplete="current-password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} required /></label>
             <label>新主密码<input name="new_password" type="password" autoComplete="new-password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} placeholder={`至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位`} required /></label>
             <label>确认新主密码<input name="confirm_password" type="password" autoComplete="new-password" minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH} maxLength={256} required /></label>
-            <button type="submit" className="button" disabled={passwordBusy}>{passwordBusy ? "正在保存…" : "保存新主密码"}</button>
+            <button type="submit" className="button primary" aria-busy={passwordBusy} disabled={passwordBusy}>保存新主密码</button>
+            {feedback("password")}
           </form>}
           </>}
-          <VaultBackupRestore desktop={desktop} onOpenVault={() => { onClose(); void navigate("/vault"); }} />
-          {desktop && <section className="vault-data-directory context-details">
+          <VaultBackupRestore desktop={desktop} onSuccess={markSaved} onOpenVault={() => { onClose(); void navigate("/vault"); }} />
+          {desktop && <section className="vault-data-directory">
             <h4>数据目录</h4>
             {diagnostics.isLoading && <p>正在读取数据目录…</p>}
             {diagnostics.data && <p>{diagnostics.data.database_path.replace(/[^\\/]+$/, "")}</p>}
@@ -228,31 +243,32 @@ export function WorkbenchSettings({ desktop, onClose }: { desktop: boolean; onCl
         </>}
         {active === "shortcuts" && <><h3>快捷键</h3>{shortcuts.map(([label, key]) =>
           <div className="preference-row" key={label}><strong>{label}</strong><kbd>{key}</kbd></div>)}</>}
-        {active === "about" && <><div className="product-identity"><Database /><div><h3>DBA 工作台</h3><span>本地数据库工作空间</span></div></div>
-          <dl className="product-facts"><dt>版本</dt><dd>{import.meta.env.VITE_APP_VERSION || "开发版"}</dd><dt>内容</dt>
-            <dd>{stats.data ? `${stats.data.script_count} 个脚本 · ${stats.data.article_count} 篇文章` : stats.isError ? "暂时无法读取" : "正在读取…"}</dd>
-            <dt>数据保护</dt><dd>服务仅供本机访问；保险箱凭据加密保存，解锁后查看。</dd></dl>
+        {active === "about" && <><div className="product-identity"><div className="product-icon"><Database /></div><div><h3>DBA 工作台</h3><span>本地数据库工作空间</span></div></div>
+          <dl className="product-facts"><div><dt>版本</dt><dd>{import.meta.env.VITE_APP_VERSION || "开发版"}</dd></div><div><dt>内容</dt>
+            <dd>{stats.data ? `${stats.data.script_count} 个脚本 · ${stats.data.article_count} 篇文章` : stats.isError ? "暂时无法读取" : "正在读取…"}</dd></div>
+            <div><dt>数据保护</dt><dd>服务仅供本机访问；保险箱凭据加密保存，解锁后查看。</dd></div></dl>
         </>}
       </section>
     </div>
-    <footer><span role="status">{savedAt ? <><Check />已保存</> : null}</span>{error && <span role="alert">{error}</span>}<button type="button" className="button" onClick={onClose}>完成</button></footer>
+    {savedAt > 0 && <div className="settings-toast" role="status"><Check aria-hidden="true" />{savedMessage}</div>}
+    <footer><button type="button" className="button" onClick={onClose}>完成</button></footer>
   </AppDialog>;
 }
 
-type PreferenceProps = { label: string; detail?: string; name: Preference; onUpdate: (name: Preference, value: string) => void };
+type PreferenceProps = { label: string; detail?: string; name: Preference; error?: string; onUpdate: (name: Preference, value: string) => void };
 
-function SelectPreference({ label, detail, name, onUpdate, options }: PreferenceProps & { options: readonly (readonly [string, string])[] }) {
+function SelectPreference({ label, detail, name, onUpdate, options, error }: PreferenceProps & { options: readonly (readonly [string, string])[] }) {
   const value = usePreference(name);
-  return <label className="preference-row"><span><strong>{label}</strong>{detail && <small>{detail}</small>}</span>
+  return <div className="settings-operation"><label className="preference-row"><span><strong>{label}</strong>{detail && <small>{detail}</small>}</span>
     <select aria-label={label} value={value} onChange={(event) => onUpdate(name, event.target.value)}>
       {options.map(([key, title]) => <option key={key} value={key}>{title}</option>)}
     </select>
-  </label>;
+  </label>{error && <p className="settings-error" role="alert">{error}</p>}</div>;
 }
 
-function TogglePreference({ label, detail, name, onUpdate }: PreferenceProps) {
+function TogglePreference({ label, detail, name, onUpdate, error }: PreferenceProps) {
   const value = usePreference(name);
-  return <label className="preference-row"><span><strong>{label}</strong>{detail && <small>{detail}</small>}</span>
+  return <div className="settings-operation"><label className="preference-row"><span><strong>{label}</strong>{detail && <small>{detail}</small>}</span>
     <Toggle label={label} checked={value === "true"} onChange={(checked) => onUpdate(name, String(checked))} />
-  </label>;
+  </label>{error && <p className="settings-error" role="alert">{error}</p>}</div>;
 }

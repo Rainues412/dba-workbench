@@ -351,7 +351,7 @@ it("allows Windows testing immediately after its switch is saved", async () => {
   const fetcher = harness(); fireEvent.click(await screen.findByRole("switch", { name: "Windows 通知" }));
   const test = screen.getByRole("button", { name: "发送测试通知" });
   await waitFor(() => expect(test).toBeEnabled()); fireEvent.click(test);
-  expect(await screen.findByText("等待发送", { selector: ".notification-feedback" })).toBeInTheDocument();
+  expect(await within(screen.getByRole("region", { name: "Windows 通知设置" })).findByText("等待发送")).toBeInTheDocument();
   expect(fetcher.mock.calls.some(([path]) => path === "/api/notifications/test")).toBe(true);
 });
 it("keeps tests disabled when the native worker is unavailable", async () => {
@@ -476,7 +476,7 @@ it("saves a DingTalk switch even while the credential form contains unsaved edit
   await waitFor(() => expect(screen.getByLabelText("Client Secret")).toBeEnabled());
   expect(puts(fetcher).map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ dingtalk_enabled: false }, { dingtalk_enabled: true }]);
   expect(screen.getByLabelText("Client Secret")).toHaveValue("unsaved-secret");
-  expect(screen.getByText("已保存").closest("footer")).not.toBeNull();
+  expect(screen.getByText("已保存").closest(".settings-toast")).not.toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "关闭设置" }));
   fireEvent.click(screen.getByRole("button", { name: "重新打开" })); fireEvent.click(screen.getByRole("button", { name: "通知" }));
   expect(await screen.findByRole("switch", { name: "钉钉通知" })).toBeChecked();
@@ -488,4 +488,35 @@ it("does not claim a switch was saved if the preference write fails", async () =
   expect(await screen.findByRole("alert")).toHaveTextContent("模拟保存失败");
   expect(screen.getByRole("switch", { name: "Windows 通知" })).not.toBeChecked();
   expect(screen.queryByText("已保存")).not.toBeInTheDocument();
+});
+
+it("keeps Windows test results in its heading and DingTalk results on the left of its footer", async () => {
+  harness({ enabled: true, secret: true, testState: "sent" });
+  fireEvent.click(await screen.findByRole("switch", { name: "Windows 通知" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "发送测试通知" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "发送测试通知" }));
+  const windows = await within(screen.getByRole("region", { name: "Windows 通知设置" })).findByText("已提交 Windows");
+  expect(windows.closest(".notification-channel-actions")).not.toBeNull();
+  expect(windows.closest(".notification-test-success")).not.toBeNull();
+  fireEvent.change(screen.getByLabelText("Client Secret"), { target: { value: "changed-secret" } });
+  await passDingTest();
+  const ding = screen.getByText("测试通过，待保存");
+  expect(ding.closest(".notification-config-actions")).not.toBeNull();
+  expect(ding.closest(".notification-config-buttons")).toBeNull();
+  expect(ding.closest(".notification-test-success")).not.toBeNull();
+  expect(document.querySelectorAll(".notification-settings > .notification-feedback")).toHaveLength(0);
+});
+
+it("places reminder write errors beside the time input and allows retry", async () => {
+  const fetcher = harness({ failPreference: true });
+  const time = await screen.findByLabelText("每天提醒时间");
+  fireEvent.change(time, { target: { value: "10:45" } });
+  fireEvent.click(screen.getByRole("button", { name: "应用" }));
+  const error = await screen.findByRole("alert");
+  expect(error.previousElementSibling).toHaveClass("notification-policy");
+  expect(error.nextElementSibling).toHaveAttribute("aria-label", "Windows 通知设置");
+  expect(time).toHaveValue("10:45");
+  await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "应用" }));
+  await waitFor(() => expect(puts(fetcher)).toHaveLength(2));
 });

@@ -30,7 +30,7 @@ const file = new File(["encrypted"], "vault-test.age");
 const identity = new File(["identity"], "vault-key.txt");
 const records = [{ site: "测试连接", username: "tester", category: "数据库", password: "test-only-secret" }];
 
-function show(initialized = true, onOpenVault = vi.fn()) {
+function show(initialized = true, onOpenVault = vi.fn(), onSuccess?: (message: string) => void) {
   vi.mocked(api).mockImplementation(async (path, options) => {
     if (path === "/api/vault/backup-settings") return { interval_hours: 24, retention: 10, portable_ready: false, directory: "D:/data/vault-backups/9", key_directory: "D:/data/vault-backup-keys/9/portable" } as never;
     if (path === "/api/vault/backups/open-directory?kind=key") return undefined as never;
@@ -44,7 +44,7 @@ function show(initialized = true, onOpenVault = vi.fn()) {
   vi.mocked(readBackupFile).mockResolvedValue({ format: "dba-vault-backup-v3" } as never);
   vi.mocked(readBackupIdentity).mockResolvedValue("test-identity");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><VaultBackupRestore desktop onOpenVault={onOpenVault} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><VaultBackupRestore desktop onOpenVault={onOpenVault} onSuccess={onSuccess} /></QueryClientProvider>);
 }
 
 async function submitFile() {
@@ -138,4 +138,14 @@ describe("password vault backup settings", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "前往保险箱" }));
     expect(openVault).toHaveBeenCalledOnce();
   });
+});
+
+it("reports backup success through the settings dialog without a second local toast", async () => {
+  const onSuccess = vi.fn();
+  show(true, vi.fn(), onSuccess);
+  const button = await screen.findByRole("button", { name: "手动备份" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("备份创建成功"));
+  expect(document.querySelector(".settings-toast")).toBeNull();
 });

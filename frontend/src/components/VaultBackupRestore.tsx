@@ -54,7 +54,7 @@ function VerifyButton({ phase }: { phase?: TaskStatusPhase }) {
     验证</SubmitMorph>;
 }
 
-export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean; onOpenVault?: () => void }) {
+export function VaultBackupRestore({ desktop, onOpenVault, onSuccess }: { desktop: boolean; onOpenVault?: () => void; onSuccess?: (message: string) => void }) {
   const { session, reauthenticate } = useAuth();
   const { isCurrent } = useReauthStatus(session?.reauthenticated_until);
   const client = useQueryClient();
@@ -68,6 +68,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
   const backupInput = useRef<HTMLInputElement>(null);
   const keyInput = useRef<HTMLInputElement>(null);
   const temporaryGrant = useRef<string | null>(null);
+  const restoreMessage = useRef("");
   const mounted = useRef(false);
   const authorization = useRef<{ dek: Uint8Array<ArrayBuffer>; wrappingKey: string; envelope: string } | null>(null);
   const contentId = useId();
@@ -89,7 +90,6 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
   const [picking, setPicking] = useState(false);
   const [sectionError, setSectionError] = useState("");
   const [dialogError, setDialogError] = useState("");
-  const [notice, setNotice] = useState("");
   const [successToast, setSuccessToast] = useState<{ message: string } | null>(null);
   const files = useQuery({ queryKey: listKey, queryFn: () => api<BackupEntry[]>(filesPath), staleTime: 0, refetchInterval: 10_000 });
   const policy = useQuery({ queryKey: policyKey, queryFn: () => api<BackupPolicy>(policyPath), staleTime: 0 });
@@ -114,6 +114,11 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
     return () => window.clearTimeout(timeout);
   }, [successToast]);
 
+  function showSuccess(message: string) {
+    if (onSuccess) onSuccess(message);
+    else setSuccessToast({ message });
+  }
+
   function releaseGrant() {
     if (!temporaryGrant.current) return;
     revoke(temporaryGrant.current);
@@ -124,7 +129,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
     setEditingFilename(null); setRenameError("");
     setSelected(null); setIdentityFile(null); setSubmitPhase(undefined);
     setImportStep(1); setProgressTarget(0); setProgressComplete(false);
-    setOperation(action); setPrepared(null); setDialogError(""); setSectionError(""); setNotice("");
+    setOperation(action); setPrepared(null); setDialogError(""); setSectionError("");
   }
 
   function close() {
@@ -141,6 +146,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
     try {
       const updated = await api<BackupPolicy>(policyPath, { method: "PUT", body: jsonBody({ [key]: value }) });
       client.setQueryData(policyKey, updated);
+      showSuccess("已保存");
     } catch (cause) { setSectionError(cause instanceof Error ? cause.message : "备份设置保存失败。"); }
     finally { setPolicyBusy(false); }
   }
@@ -185,10 +191,10 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
 
   async function createBackup() {
     if (creating) return;
-    setCreating(true); setSectionError(""); setNotice(""); setSuccessToast(null);
+    setCreating(true); setSectionError(""); setSuccessToast(null);
     try {
       await api(filesPath, { method: "POST" });
-      setSuccessToast({ message: "备份创建成功" });
+      showSuccess("备份创建成功");
       void client.invalidateQueries({ queryKey: listKey });
     } catch (cause) { setSectionError(cause instanceof Error ? cause.message : "备份失败。"); }
     finally { setCreating(false); }
@@ -207,13 +213,13 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
     if (!name || renameBusy) return;
-    setRenameBusy(true); setRenameError(""); setNotice("");
+    setRenameBusy(true); setRenameError("");
     try {
       const path = `${filesPath}/${encodeURIComponent(entry.filename)}`;
       const { filename } = await api<{ filename: string }>(path, { method: "PATCH", body: jsonBody({ display_name: name }) });
       client.setQueryData<BackupEntry[]>(listKey, (current) => current?.map((item) => item.filename === entry.filename ? { ...item, filename } : item));
       finishRename(filename);
-      setSuccessToast({ message: "备份名称已更新。" });
+      showSuccess("备份名称已更新。");
       void client.invalidateQueries({ queryKey: listKey });
     } catch (cause) { setRenameError(cause instanceof Error ? cause.message : "无法重命名备份。"); }
     finally { setRenameBusy(false); }
@@ -226,7 +232,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
     setBusy(true); setDialogError("");
     try {
       const result = await api<{ replacement: string | null }>(path, { method: "DELETE" });
-      setNotice(result.replacement ? "已删除并自动补建一份加密备份。" : "已删除备份。");
+      showSuccess(result.replacement ? "已删除并自动补建一份加密备份。" : "已删除备份。");
       setOperation(null);
       void client.invalidateQueries({ queryKey: listKey });
     } catch (cause) { setDialogError(cause instanceof Error ? cause.message : "无法更新备份。"); }
@@ -356,7 +362,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
       temporaryGrant.current = null;
       window.dispatchEvent(new Event(VAULT_LOCKED_EVENT));
       setVaultAccessToken();
-      setNotice("已恢复 " + result.item_count + " 条。" + (result.safety_backup ? "覆盖前的安全备份已保存。" : ""));
+      restoreMessage.current = "已恢复 " + result.item_count + " 条。" + (result.safety_backup ? "覆盖前的安全备份已保存。" : "");
       void client.invalidateQueries({ queryKey: ["vault"] });
       setProgressTarget(100);
     } catch (cause) {
@@ -370,6 +376,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
     if (!progressComplete) return;
     const timer = window.setTimeout(() => {
       setBusy(false); setOperation(null); setPrepared(null); setSelected(null); setIdentityFile(null);
+      if (restoreMessage.current) { showSuccess(restoreMessage.current); restoreMessage.current = ""; }
     }, 460);
     return () => window.clearTimeout(timer);
   }, [progressComplete]);
@@ -401,13 +408,13 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
     {policy.isError && <p role="alert" className="vault-backup-status">无法读取备份设置。<button type="button" className="button small" onClick={() => void policy.refetch()}>重试</button></p>}
     {policy.data && <>
       <div className="vault-backup-policy">
-        <div>
+        <div className="preference-row">
           <label htmlFor={contentId + "-interval"}>自动备份间隔</label>
           <select id={contentId + "-interval"} value={policy.data.interval_hours} disabled={policyBusy} onChange={(event) => void changePolicy("interval_hours", Number(event.target.value))}>
             {intervalOptions.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
           </select>
         </div>
-        <div>
+        <div className="preference-row">
           <label htmlFor={contentId + "-retention"}>备份保留数量</label>
           <select id={contentId + "-retention"} value={policy.data.retention} disabled={policyBusy} onChange={(event) => void changePolicy("retention", Number(event.target.value))}>
             {retentionOptions.map((value) => <option key={value} value={value}>{value} 个</option>)}
@@ -420,15 +427,14 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
     <div className="vault-backup-heading">
       <h5>密码库备份</h5>
       <div className="button-row">
-        <button type="button" className="button small" disabled={!initialized || creating} onClick={() => void createBackup()}><Download aria-hidden="true" />手动备份</button>
+        <button type="button" className="button small" aria-label="手动备份" aria-busy={creating} disabled={!initialized || creating} onClick={() => void createBackup()}><Download aria-hidden="true" />手动备份</button>
         <button type="button" className="button small" disabled={!canUseFile} onClick={() => start({ kind: "file" })}><Upload aria-hidden="true" />导入</button>
       </div>
     </div>
     {profile.isError && <p role="alert" className="vault-backup-status">无法读取密码库状态。<button type="button" className="button small" onClick={() => void profile.refetch()}>重试</button></p>}
     {!initialized && profile.data && <p className="vault-backup-status">使用备份与恢复前，请先在保险箱设置主密码。</p>}
-    {notice && <p role="status" className="alert">{notice}</p>}
-    {successToast && createPortal(<div className="vault-backup-toast" role="status">
-      <span className="vault-backup-toast-icon" aria-hidden="true"><Check size={10} strokeWidth={3} /></span>
+    {successToast && createPortal(<div className="settings-toast" role="status">
+      <Check aria-hidden="true" />
       {successToast.message}
     </div>, section.current?.closest(".workbench-settings") ?? document.body)}
     {sectionError && <p role="alert" className="alert error">{sectionError}</p>}
@@ -456,7 +462,7 @@ export function VaultBackupRestore({ desktop, onOpenVault }: { desktop: boolean;
         </div>
         <div className="button-row vault-backup-row-actions">
           <button type="button" id={renameButtonId(entry.filename)} className="button small" aria-label="重命名备份" title="重命名" disabled={renameBusy}
-            onClick={() => { setEditingFilename(entry.filename); setRenameError(""); setNotice(""); }}><Pencil aria-hidden="true" /></button>
+            onClick={() => { setEditingFilename(entry.filename); setRenameError(""); }}><Pencil aria-hidden="true" /></button>
           <button type="button" className="button small vault-backup-delete" aria-label="删除备份" title="删除" disabled={renameBusy} onClick={() => start({ kind: "delete", entry })}><Trash2 aria-hidden="true" /></button>
           <button type="button" className="button small" disabled={!initialized || renameBusy} onClick={() => start({ kind: "restore", entry })}><RotateCcw aria-hidden="true" />恢复</button>
         </div></>}
