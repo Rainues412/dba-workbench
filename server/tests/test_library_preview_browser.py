@@ -18,7 +18,8 @@ def test_classification_list_preview_and_shortcuts(live_server, tmp_path, monkey
     from backend.routers import launcher
 
     target = tmp_path / "保留快捷访问.sql"
-    target.write_text("select 'local file is not modified';", encoding="utf-8")
+    file_body = "select 'local file is not modified';"
+    target.write_text(file_body, encoding="utf-8")
     settings = Settings.from_env({"DBA_LOCAL_CAPABILITIES": "true", "DBA_ALLOWED_ROOTS": str(tmp_path), "DBA_ALLOWED_LOCAL_ACTIONS": "open,edit,folder"})
     monkeypatch.setattr(local_capabilities, "settings", settings)
     monkeypatch.setattr(launcher, "settings", settings)
@@ -78,7 +79,7 @@ def test_classification_list_preview_and_shortcuts(live_server, tmp_path, monkey
                         expect(preview).not_to_contain_text(body)
                         expect(preview).not_to_contain_text("运维说明摘要")
                     else:
-                        expect(preview.locator(".script-code-line > span:last-child")).to_have_text(body.splitlines())
+                        expect(preview.locator(".script-code-line > span:last-child")).to_have_text(file_body.splitlines())
                         expect(preview).to_contain_text("运维说明摘要")
                 expect(preview.locator(".library-code img")).to_have_count(0)
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -115,7 +116,7 @@ def test_classification_list_preview_and_shortcuts(live_server, tmp_path, monkey
                 assert page.evaluate("window.__copied") == str(target)
                 if module == "scripts":
                     preview.get_by_role("button", name="复制正文", exact=True).click()
-                    assert page.evaluate("window.__copied") == body
+                    assert page.evaluate("window.__copied") == file_body
                 if module == "resources":
                     continue
                 if width < 1400:
@@ -145,7 +146,7 @@ def test_classification_list_preview_and_shortcuts(live_server, tmp_path, monkey
             if module == "articles":
                 assert saved["summary"] == "运维说明摘要"
             assert saved["revision"] == original["revision"] + 1
-            assert target.read_text(encoding="utf-8") == "select 'local file is not modified';"
+            assert target.read_text(encoding="utf-8") == file_body
         finally:
             browser.close()
             client.close()
