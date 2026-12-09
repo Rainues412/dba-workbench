@@ -66,15 +66,16 @@ def _create_manual_backup(page, settings):
 
 
 def _verify_backup_toast(page, message, screenshot):
-    toast = page.locator(".vault-backup-toast")
+    settings = page.get_by_role("dialog", name="设置", exact=True)
+    toast = settings.locator(".settings-toast")
     expect(toast).to_have_text(message)
     expect(toast).to_have_attribute("role", "status")
     bounds = toast.bounding_box()
-    settings = page.get_by_role("dialog", name="设置", exact=True)
     dialog = settings.bounding_box()
+    footer = settings.locator("footer").bounding_box()
     assert abs((bounds["x"] + bounds["width"] / 2) - (dialog["x"] + dialog["width"] / 2)) < 2
-    assert abs(dialog["y"] + dialog["height"] - bounds["y"] - bounds["height"] - 76) < 2
-    assert settings.locator(".vault-backup-toast").count() == 1
+    assert bounds["y"] >= dialog["y"] and bounds["y"] + bounds["height"] <= footer["y"]
+    expect(page.locator(".settings-toast")).to_have_count(1)
     toast.screenshot(path=str(screenshot))
     expect(toast).not_to_be_visible(timeout=4000)
 
@@ -375,10 +376,8 @@ def test_manual_and_automatic_files_restore_locally_and_on_a_different_vault(liv
                 page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
                 interval = panel.get_by_role("combobox", name="自动备份间隔").bounding_box()
                 retention = panel.get_by_role("combobox", name="备份保留数量").bounding_box()
-                if width == 390:
-                    assert retention["y"] > interval["y"]
-                else:
-                    assert retention["x"] > interval["x"] and retention["y"] == interval["y"]
+                assert retention["y"] > interval["y"]
+                assert abs(retention["x"] - interval["x"]) < 1
                 assert panel.evaluate("element => element.scrollWidth <= element.clientWidth")
                 expect(panel.get_by_text(manual.name, exact=True)).to_have_attribute("title", manual.name)
                 panel.screenshot(animations="disabled", path=str(tmp_path / f"password-backups-{theme}-{width}.png"))

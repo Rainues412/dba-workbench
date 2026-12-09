@@ -121,7 +121,9 @@ def test_forge_settings_open_from_sidebar_and_control_navigation(live_server, mo
             sidebar.get_by_role("button", name="设置", exact=True).click()
             settings = page.get_by_role("dialog", name="设置")
             categories = settings.get_by_role("navigation", name="设置分类")
-            expect(categories.get_by_role("button")).to_have_count(6)
+            expect(categories.get_by_role("button")).to_have_text([
+                "外观与阅读", "工作区", "窗口与启动", "通知", "密码库安全", "快捷键", "关于",
+            ])
             expect(categories.get_by_role("button", name="导航栏", exact=True)).to_have_count(0)
             expect(settings.get_by_role("searchbox", name="搜索设置")).to_be_focused()
             expect(settings.get_by_role("combobox").nth(0)).to_have_attribute("aria-label", "界面密度")
