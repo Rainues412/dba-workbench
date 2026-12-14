@@ -20,7 +20,7 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
             _login(page, live_server)
             grid = page.get_by_role("region", name="数据库类型分布", exact=True)
             expect(grid.locator(".database-distribution-item")).to_have_count(9)
-            for width, height, theme in [(1920, 1080, "light"), (1920, 1080, "dark"), (1440, 800, "light"), (1440, 800, "dark"), (980, 900, "light"), (980, 900, "dark"), (390, 1000, "light"), (390, 1000, "dark")]:
+            for width, height, theme in [(1366, 768, "light"), (1920, 1030, "light"), (2560, 1440, "light"), (1920, 1080, "light"), (1920, 1080, "dark"), (1440, 800, "light"), (1440, 800, "dark"), (980, 900, "light"), (980, 900, "dark"), (390, 1000, "light"), (390, 1000, "dark")]:
                 page.set_viewport_size({"width": width, "height": height})
                 page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
                 grid.evaluate("el => el.scrollTop = 0")
@@ -68,24 +68,25 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                         const hero = el.querySelector('.dashboard-hero').getBoundingClientRect();
                         const workspace = el.parentElement.getBoundingClientRect();
                         const page = el.getBoundingClientRect();
-                        const panel = el.querySelector('.database-panel').getBoundingClientRect();
-                        return {left: (hero.left-page.left)/parseFloat(getComputedStyle(el).zoom || '1'), right: (page.right-hero.right)/parseFloat(getComputedStyle(el).zoom || '1'), width: el.offsetWidth,
+                        return {left: hero.left - workspace.left, right: workspace.right - hero.right,
                             top: (hero.top-page.top)/parseFloat(getComputedStyle(el).zoom || '1')};
                     }""")
-                    assert abs(spacing['left'] - min(36, max(18.4, width * .03))) < 1
-                    assert abs(spacing['right'] - min(36, max(18.4, width * .03))) < 1
-                    assert spacing['width'] <= 1480
+                    gutter = {980: 29.4, 1366: 20, 1440: 24, 1920: 36, 2560: 48}[width]
+                    assert abs(spacing['left'] - gutter) < 1
+                    assert abs(spacing['right'] - gutter) < 1
                     assert abs(spacing['top'] - 25.6) < 1
-                    if width == 1920:
+                    if width >= 1920:
                         assert zoom > 1
                         hero = page.locator('.dashboard-hero').bounding_box()
-                        assert abs(hero['width'] / 1168 - zoom) < .01
+                        assert abs(tasks['width'] - bounds['width']) < 1
+                        assert abs(tasks['x'] - hero['x']) < 1
+                        assert abs(bounds['x'] + bounds['width'] - hero['x'] - hero['width']) < 1
                         assert abs(hero['height'] / 136 - zoom) < .01
                         assert page.locator('.dashboard-page').bounding_box()['y'] + page.locator('.dashboard-page').bounding_box()['height'] <= height + 1
                 assert geometry['scroll'] > geometry['client']
                 expect(footer).to_contain_text("向下滚动查看其余类型")
                 if width == 1920:
-                    page.screenshot(path=str(tmp_path / f"workbench-fullscreen-{theme}.png"))
+                    page.screenshot(path=str(tmp_path / f"workbench-fullscreen-{height}-{theme}.png"))
                 assert grid.evaluate("""el => [...el.children].every(row => {
                     const label = row.querySelector('.database-label').getBoundingClientRect();
                     const bar = row.querySelector('.database-bar-row').getBoundingClientRect();

@@ -463,18 +463,16 @@ function Page({ children }: { children: React.ReactNode }) {
     const measure = () => {
       const availableWidth = workspace.clientWidth;
       if (availableWidth < 1240) {
-        page.style.width = "";
+        page.style.removeProperty("--dashboard-scale");
         page.style.minHeight = "";
-        page.style.zoom = "";
         return;
       }
-      // Match the reference window's 1240 x 876 content area before magnifying.
-      page.style.width = "1240px";
+      // Keep the reference scale for controls and row heights while the columns fill the workspace.
       page.style.minHeight = "876px";
       const top = workspace.getBoundingClientRect().top + window.scrollY;
       const availableHeight = Math.max(0, window.innerHeight - top);
       const scale = Math.max(1, Math.min(availableWidth / 1240, availableHeight / page.offsetHeight));
-      page.style.zoom = String(Math.floor(scale * 1000) / 1000);
+      page.style.setProperty("--dashboard-scale", String(Math.floor(scale * 1000) / 1000));
     };
     const update = () => {
       cancelAnimationFrame(frame);
