@@ -463,7 +463,7 @@ function Page({ children }: { children: React.ReactNode }) {
     const measure = () => {
       const availableWidth = workspace.clientWidth;
       if (availableWidth < 1240) {
-        page.style.removeProperty("--dashboard-scale");
+        page.style.removeProperty("--page-scale");
         page.style.minHeight = "";
         return;
       }
@@ -472,7 +472,11 @@ function Page({ children }: { children: React.ReactNode }) {
       const top = workspace.getBoundingClientRect().top + window.scrollY;
       const availableHeight = Math.max(0, window.innerHeight - top);
       const scale = Math.max(1, Math.min(availableWidth / 1240, availableHeight / page.offsetHeight));
-      page.style.setProperty("--dashboard-scale", String(Math.floor(scale * 1000) / 1000));
+      const next = Math.floor(scale * 1000) / 1000;
+      const current = Number(page.style.getPropertyValue("--page-scale"));
+      // A zoom change can round the natural height up by one CSS pixel. Avoid a resize loop.
+      if (current && next > current && (next - current) * page.offsetHeight < 2) return;
+      page.style.setProperty("--page-scale", String(next));
     };
     const update = () => {
       cancelAnimationFrame(frame);
@@ -490,7 +494,7 @@ function Page({ children }: { children: React.ReactNode }) {
     };
   }, []);
   return (
-    <div ref={container} className="page dashboard-page">
+    <div ref={container} className="page wide-page dashboard-page">
       {children}
     </div>
   );

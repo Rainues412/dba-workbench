@@ -77,6 +77,15 @@ def test_distribution_single_line_rows_scroll(live_server, tmp_path):
                     assert abs(spacing['top'] - 25.6) < 1
                     if width >= 1920:
                         assert zoom > 1
+                        heights = page.locator('.dashboard-grid').evaluate('''async el => {
+                            const frames = [];
+                            for (let i = 0; i < 6; i++) {
+                                await new Promise(requestAnimationFrame);
+                                frames.push(el.getBoundingClientRect().height);
+                            }
+                            return frames;
+                        }''')
+                        assert max(heights) - min(heights) < 1
                         hero = page.locator('.dashboard-hero').bounding_box()
                         assert abs(tasks['width'] - bounds['width']) < 1
                         assert abs(tasks['x'] - hero['x']) < 1

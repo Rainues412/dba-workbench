@@ -612,7 +612,7 @@ function CrudContent({ config }: { config: CrudConfig }) {
   }
 
   return (
-    <div className={`page${hasFavorites ? " library-page" : ""}`}>
+    <div className={hasFavorites ? "page library-page" : "page wide-page"}>
       <header className="page-header">
         <div className="page-title-group">
           <span className="page-title-icon">

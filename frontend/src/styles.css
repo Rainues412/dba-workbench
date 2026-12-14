@@ -561,6 +561,20 @@ code {
   margin: 0 auto;
   padding: clamp(1.15rem, 3vw, 2.25rem);
 }
+.wide-page {
+  width: 100%;
+}
+@media (min-width: 1200px) {
+  .wide-page {
+    --page-gutter: 20px;
+    padding-inline: calc(var(--page-gutter) / var(--page-scale, 1));
+  }
+}
+@media (min-width: 1400px) {
+  .wide-page {
+    --page-gutter: clamp(24px, 2.5vw - 12px, 48px);
+  }
+}
 @keyframes page-in {
   from {
     opacity: 0.5;
@@ -1194,20 +1208,8 @@ td.row-actions {
 }
 /* Dashboard */
 .dashboard-page {
-  width: 100%;
   padding-top: 1.6rem;
-  zoom: var(--dashboard-scale, 1);
-}
-@media (min-width: 1200px) {
-  .dashboard-page {
-    --dashboard-gutter: 20px;
-    padding-inline: calc(var(--dashboard-gutter) / var(--dashboard-scale, 1));
-  }
-}
-@media (min-width: 1400px) {
-  .dashboard-page {
-    --dashboard-gutter: clamp(24px, 2.5vw - 12px, 48px);
-  }
+  zoom: var(--page-scale, 1);
 }
 .dashboard-hero {
   position: relative;
