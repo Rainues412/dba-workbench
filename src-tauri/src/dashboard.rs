@@ -1,6 +1,7 @@
+use crate::desktop_db::Caller;
 use rusqlite::{Connection, Result};
 use serde::Serialize;
-use tauri::{State, WebviewWindow};
+use tauri::State;
 
 use crate::desktop_db::{self, Workspace};
 
@@ -82,7 +83,7 @@ fn read_distribution(connection: &Connection) -> Result<Vec<DatabaseCount>> {
 
 #[tauri::command]
 pub async fn dashboard_stats(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
 ) -> desktop_db::Result<Stats> {
     desktop_db::read(window, &workspace, |conn| Ok(read_stats(conn)?)).await
@@ -90,7 +91,7 @@ pub async fn dashboard_stats(
 
 #[tauri::command]
 pub async fn dashboard_recent_tasks(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
 ) -> desktop_db::Result<Vec<RecentTask>> {
     desktop_db::read(window, &workspace, |conn| Ok(read_recent_tasks(conn)?)).await
@@ -98,7 +99,7 @@ pub async fn dashboard_recent_tasks(
 
 #[tauri::command]
 pub async fn dashboard_database_distribution(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
 ) -> desktop_db::Result<Vec<DatabaseCount>> {
     desktop_db::read(window, &workspace, |conn| Ok(read_distribution(conn)?)).await

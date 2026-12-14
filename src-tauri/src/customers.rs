@@ -1,7 +1,8 @@
+use crate::desktop_db::Caller;
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{State, WebviewWindow};
+use tauri::State;
 
 use crate::desktop_db::{self, expected_revision, query_rows, CommandError, Result, Workspace};
 use crate::search::{register_title_matching, title_matches};
@@ -142,17 +143,13 @@ fn list(conn: &Connection, filter: Filter) -> Result<Value> {
     .into_iter()
     .map(|item| project_record(item, keyword))
     .collect::<Result<Vec<_>>>()?;
-    let pages = total.div_euclid(page_size) + i64::from(total % page_size != 0);
-    Ok(
-        json!({ "total": total, "items": items, "page": page, "page_size": page_size, "pages": pages,
-        "has_previous": page > 1 && pages > 0, "has_next": page < pages }),
-    )
+    Ok(json!(desktop_db::Page::new(total, items, page, page_size)))
 }
 
 fn record(conn: &Connection, id: i64) -> Result<Value> {
     query_rows(conn, "SELECT * FROM customers WHERE id = ?1", [id])?
         .pop()
-        .ok_or_else(|| CommandError::new(404, "Customer not found"))
+        .ok_or_else(|| CommandError::new(404, "客户不存在或已删除。"))
 }
 
 #[derive(Deserialize)]
@@ -267,17 +264,14 @@ fn update(conn: &Connection, id: i64, revision: i64, input: Input) -> Result<Val
 
 fn check_revision(item: &Value, revision: i64) -> Result<()> {
     if item["revision"].as_i64() != Some(revision) {
-        return Err(CommandError::new(
-            409,
-            "Record was changed by another client",
-        ));
+        return Err(CommandError::revision_conflict());
     }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn customers_list(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     filter: Filter,
 ) -> Result<Value> {
@@ -286,7 +280,7 @@ pub async fn customers_list(
 
 #[tauri::command]
 pub async fn customers_detail(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
 ) -> Result<Value> {
@@ -304,7 +298,7 @@ pub async fn customers_detail(
 
 #[tauri::command]
 pub async fn customers_create(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     input: Input,
     csrf_token: String,
@@ -323,7 +317,7 @@ pub async fn customers_create(
 
 #[tauri::command]
 pub async fn customers_update(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
     revision: i64,
@@ -344,7 +338,7 @@ pub async fn customers_update(
 
 #[tauri::command]
 pub async fn customers_delete(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
     revision: i64,

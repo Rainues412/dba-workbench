@@ -1,7 +1,8 @@
+use crate::desktop_db::Caller;
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::{State, WebviewWindow};
+use tauri::State;
 
 use crate::desktop_db::{self, query_rows, CommandError, Result, Workspace};
 use crate::search::register_title_matching;
@@ -65,17 +66,15 @@ fn list(conn: &Connection, filter: ResourceFilter) -> Result<Value> {
     let categories = statement
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let pages = total.div_euclid(page_size) + i64::from(total % page_size != 0);
-    Ok(
-        json!({ "total": total, "items": items, "page": page, "page_size": page_size, "pages": pages,
-        "has_next": page < pages, "has_previous": page > 1 && pages > 0, "categories": categories }),
-    )
+    let mut result = json!(desktop_db::Page::new(total, items, page, page_size));
+    result["categories"] = json!(categories);
+    Ok(result)
 }
 
 fn detail(conn: &Connection, id: i64) -> Result<Value> {
     query_rows(conn, "SELECT * FROM resources WHERE id = ?1", [id])?
         .pop()
-        .ok_or_else(|| CommandError::new(404, "Resource not found"))
+        .ok_or_else(|| CommandError::new(404, "资源不存在或已删除。"))
 }
 
 #[derive(Deserialize)]
@@ -110,10 +109,7 @@ fn create(conn: &Connection, input: ResourceInput) -> Result<Value> {
 
 fn expect_revision(revision: i64) -> Result<()> {
     if revision < 1 {
-        return Err(CommandError::new(
-            400,
-            "If-Match must contain a positive revision",
-        ));
+        return Err(CommandError::new(400, "记录版本无效，请刷新后重试。"));
     }
     Ok(())
 }
@@ -128,12 +124,9 @@ fn require_changed(conn: &Connection, id: i64, changed: usize) -> Result<()> {
         |row| row.get::<_, bool>(0),
     )?;
     if exists {
-        Err(CommandError::new(
-            409,
-            "Record was changed by another client",
-        ))
+        Err(CommandError::revision_conflict())
     } else {
-        Err(CommandError::new(404, "Record not found"))
+        Err(CommandError::new(404, "记录不存在或已删除。"))
     }
 }
 
@@ -176,7 +169,7 @@ fn update(conn: &Connection, id: i64, revision: i64, input: ResourceInput) -> Re
 
 #[tauri::command]
 pub async fn resources_list(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     filter: ResourceFilter,
 ) -> Result<Value> {
@@ -184,10 +177,7 @@ pub async fn resources_list(
 }
 
 #[tauri::command]
-pub async fn resources_facets(
-    window: WebviewWindow,
-    workspace: State<'_, Workspace>,
-) -> Result<Value> {
+pub async fn resources_facets(window: Caller, workspace: State<'_, Workspace>) -> Result<Value> {
     desktop_db::read(window, &workspace, |conn| {
         let items = query_rows(
             conn,
@@ -202,7 +192,7 @@ pub async fn resources_facets(
 
 #[tauri::command]
 pub async fn resources_detail(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
 ) -> Result<Value> {
@@ -211,7 +201,7 @@ pub async fn resources_detail(
 
 #[tauri::command]
 pub async fn resources_create(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     input: ResourceInput,
     csrf_token: String,
@@ -230,7 +220,7 @@ pub async fn resources_create(
 
 #[tauri::command]
 pub async fn resources_update(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
     revision: i64,
@@ -251,7 +241,7 @@ pub async fn resources_update(
 
 #[tauri::command]
 pub async fn resources_delete(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
     revision: i64,

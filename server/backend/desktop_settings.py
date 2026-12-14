@@ -1,4 +1,5 @@
 """Device preferences and current-user Windows login startup registration."""
+
 from __future__ import annotations
 
 import hashlib
@@ -61,7 +62,11 @@ class WindowsStartup:
 
         for path, kind, value in ((RUN_KEY, winreg.REG_SZ, registration), (APPROVAL_KEY, winreg.REG_BINARY, approval)):
             try:
-                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, access=winreg.KEY_SET_VALUE) if value is None else winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, access=winreg.KEY_SET_VALUE)
+                key = (
+                    winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, access=winreg.KEY_SET_VALUE)
+                    if value is None
+                    else winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, access=winreg.KEY_SET_VALUE)
+                )
                 with key:
                     if value is None:
                         winreg.DeleteValue(key, self.name)
@@ -91,15 +96,16 @@ class DesktopSettings:
         self.startup = startup
         self.native_window = False
         self._lock = threading.RLock()
-        self.selected_browsers: set[str] = set()
 
     def options(self) -> dict:
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return DEFAULTS.copy()
-        if not isinstance(value, dict) or set(value) - set(DEFAULTS) or any(
-            type(v) is not (str if key == "browser_path" else bool) for key, v in value.items()
+        if (
+            not isinstance(value, dict)
+            or set(value) - set(DEFAULTS)
+            or any(type(v) is not (str if key == "browser_path" else bool) for key, v in value.items())
         ):
             raise ValueError("窗口与启动设置格式不正确。")
         return {**DEFAULTS, **value}
@@ -109,18 +115,19 @@ class DesktopSettings:
             options = self.options()
             registered = self.startup.read()
             approval = self.startup.approval()
-            digest = hashlib.sha256(json.dumps([options, registered, self.startup.command, approval.hex() if approval is not None else None], sort_keys=True).encode()).hexdigest()
+            digest = hashlib.sha256(
+                json.dumps(
+                    [options, registered, self.startup.command, approval.hex() if approval is not None else None],
+                    sort_keys=True,
+                ).encode()
+            ).hexdigest()
             return {
                 **options,
                 "auto_start": registered == self.startup.command and not startup_disabled(approval),
                 "startup_conflict": registered is not None and registered != self.startup.command,
                 "native_window": self.native_window,
                 "revision": int(digest[:12], 16) + 1,
-                "supports_browser_mode": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")),
-                "browser_component_ready": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")),
-                "browser_component_removable": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")) and not os.environ.get("DBA_NATIVE_SOURCE_ROOT"),
-                "browser_running": bool(os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")),
-                "browser_url": f"http://127.0.0.1:{os.environ.get('DBA_PORT', '8686')}/",
+                "supports_browser_mode": False,
             }
 
     def close_to_tray(self) -> bool:
@@ -141,14 +148,6 @@ class DesktopSettings:
             if "close_to_tray" in changes and not self.native_window:
                 raise HTTPException(409, "关闭到托盘需要使用桌面窗口。")
             options = {key: changes.get(key, before[key]) for key in DEFAULTS}
-            if any(key in changes for key in ("browser_enabled", "browser_path")) and not os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST"):
-                raise HTTPException(409, "浏览器访问由独立桌面宿主管理。")
-            if "browser_path" in changes and changes["browser_path"]:
-                from backend.browser_launch import discover_browsers
-                permitted = {entry["path"] for entry in discover_browsers()} | self.selected_browsers | {before["browser_path"]}
-                path = Path(changes["browser_path"])
-                if str(path) not in permitted or not path.is_absolute() or not path.is_file() or path.suffix.lower() != ".exe":
-                    raise HTTPException(422, "请从浏览器列表或文件选择窗口选择有效的浏览器程序。")
             old_registration = self.startup.read(), self.startup.approval()
             temporary = self.path.with_suffix(".tmp")
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -166,15 +165,13 @@ class DesktopSettings:
             return self.read()
 
 
-def startup_command(source: Path, executable: Path, *, compiled: bool, host: str = "") -> tuple[str, list[str]]:
+def startup_command(source: Path, executable: Path, *, compiled: bool) -> tuple[str, list[str]]:
     if compiled:
         return "DBAWorkbench", [str(executable.resolve()), "--on-logon"]
     root = source.resolve().parents[1]
     launcher = root / "tools" / "windows" / "launch_dba_workbench.py"
     pythonw = executable.with_name("pythonw.exe")
     command = [str(pythonw if pythonw.is_file() else executable), str(launcher)]
-    if host:
-        command.extend(["--desktop-host", host])
     command.append("--on-logon")
     identity = hashlib.sha256(str(root).casefold().encode()).hexdigest()[:12]
     return f"DBAWorkbench.Source.{identity}", command

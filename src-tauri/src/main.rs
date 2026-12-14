@@ -1,12 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod account;
+mod browser;
 mod customers;
 mod dashboard;
 mod desktop_db;
 mod libraries;
 mod migrations;
-mod notifications;
 mod native_backups;
 mod native_crypto;
 mod native_files;
@@ -17,6 +17,7 @@ mod native_settings;
 mod native_tests;
 mod native_vault;
 mod native_windows;
+mod notifications;
 mod resources;
 mod search;
 mod tasks;
@@ -88,8 +89,7 @@ fn open_workbench(app: &tauri::AppHandle) {
             } = &mut *state;
             if settings.load().is_ok_and(|options| options.browser_enabled) {
                 match settings
-                    .ensure_component()
-                    .and_then(|_| settings.start_service(files))
+                    .start_service(files)
                     .and_then(|_| settings.open_browser())
                 {
                     Ok(()) => {
@@ -103,7 +103,7 @@ fn open_workbench(app: &tauri::AppHandle) {
                 }
             } else {
                 settings.browser = None;
-                settings.browser_url = None;
+                files.set_browser_origin(None);
                 settings.active_browser = false;
                 false
             }
@@ -268,7 +268,7 @@ fn main() {
                 let app=app.handle().clone();
                 std::thread::spawn(move||{
                     let result={let runtime=app.state::<native_runtime::NativeRuntime>();let mut state=runtime.0.blocking_lock();let native_runtime::RuntimeData{settings,files,..}=&mut *state;
-                        settings.ensure_component().and_then(|_|settings.start_service(files)).and_then(|_|{settings.active_browser=true;if show_when_ready{settings.open_browser()}else{Ok(())}})};
+                        settings.start_service(files).and_then(|_|{settings.active_browser=true;if show_when_ready{settings.open_browser()}else{Ok(())}})};
                     if let Err(error)=result{{let runtime=app.state::<native_runtime::NativeRuntime>();let mut state=runtime.0.blocking_lock();state.settings.last_error=Some(error.to_string());state.settings.active_browser=false;}show_native(&app);}
                 });
             }

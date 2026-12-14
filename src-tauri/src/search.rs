@@ -1,6 +1,7 @@
+use crate::desktop_db::Caller;
 use rusqlite::{functions::FunctionFlags, params, Connection};
 use serde_json::{json, Value};
-use tauri::{State, WebviewWindow};
+use tauri::State;
 
 use crate::customers::{PROJECT_NAME, PROJECT_ROWS};
 use crate::desktop_db::{self, Result, Workspace};
@@ -46,7 +47,7 @@ fn find(conn: &Connection, sql: &str, query: &str, limit: i64) -> rusqlite::Resu
 
 #[tauri::command]
 pub async fn global_search(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     query: String,
     limit: i64,

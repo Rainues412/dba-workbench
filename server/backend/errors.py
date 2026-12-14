@@ -9,6 +9,13 @@ from fastapi.responses import JSONResponse
 from backend.observability import logger
 
 
+_BUSINESS_CODES = {
+    "Vault unlock required": "VAULT_LOCKED",
+    "Recent password verification required": "REAUTH_REQUIRED",
+    "Record was changed by another client": "REVISION_CONFLICT",
+}
+
+
 _ERROR_CODES = {
     400: "BAD_REQUEST",
     401: "UNAUTHORIZED",
@@ -35,7 +42,7 @@ def error_response(
 ) -> JSONResponse:
     request_id = _request_id(request)
     error = {
-        "code": code or _ERROR_CODES.get(status_code, "INTERNAL_ERROR"),
+        "code": code or _BUSINESS_CODES.get(message) or _ERROR_CODES.get(status_code, "INTERNAL_ERROR"),
         "message": message,
         "request_id": request_id,
     }
@@ -53,12 +60,9 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
     return error_response(request, status_code=exc.status_code, message=message)
 
 
-async def validation_exception_handler(
-    request: Request, exc: RequestValidationError
-) -> JSONResponse:
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     details = [
-        {"location": list(error["loc"]), "message": error["msg"], "type": error["type"]}
-        for error in exc.errors()
+        {"location": list(error["loc"]), "message": error["msg"], "type": error["type"]} for error in exc.errors()
     ]
     return error_response(
         request,

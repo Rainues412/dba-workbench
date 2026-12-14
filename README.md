@@ -67,7 +67,7 @@
 
 ## 从源码运行
 
-原生桌面使用 Tauri 2、Rust 和系统 WebView2，核心功能无需 Python。需要 Windows x64、Rust MSVC 工具链；重新构建前端需要 Node.js 22.12+（推荐 24.x）。以下改造在源码中提供，已发布安装包以对应版本说明为准。
+原生桌面和浏览器共用 Rust 业务逻辑、SQLite 数据库和同一套前端。Tauri 窗口使用系统 WebView2，本机浏览器通过内置 HTTP 服务访问，两种模式运行时均无需另装 Python。需要 Windows x64、Rust MSVC 工具链；重新构建前端需要 Node.js 22.12+（推荐 24.x）。以下改造在源码中提供，已发布安装包以对应版本说明为准。
 
 ```powershell
 git clone --recurse-submodules https://github.com/Rainues412/dba-workbench.git
@@ -82,13 +82,13 @@ cargo build --locked --manifest-path src-tauri/Cargo.toml
 
 该入口沿用源码目录的 `server/workspace.db`、`.runtime/webview`、启动偏好及目录授权，不启动 FastAPI。数据库迁移、个人资料、保险箱加密、备份、密保和文件能力均由 Rust 提供，迁移 SQL 与 HTTP 服务共用，升级前保留旧库副本并拒绝未来版本数据库。
 
-「设置 → 窗口与启动」可调整开机自启、静默启动、关闭时最小化到托盘及**浏览器访问**。开机自启同步 Windows 启动应用状态，在系统中禁用后会显示关闭，可从工作台重新开启。浏览器访问默认关闭；安装版首次开启会下载与版本匹配的独立服务组件，校验 SHA-256 后安装便携 Python 和 HTTP 依赖。可选择系统默认浏览器、检测到的浏览器或手动选择 EXE。开启后下次正常启动自动打开所选浏览器，关闭后下次启动恢复 Tauri 窗口；静默启动仍驻留托盘。服务只监听本机回环地址，与原生桌面使用同一数据库。关闭后重启可移除组件。
+「设置 → 窗口与启动」可调整开机自启、静默启动、关闭时最小化到托盘及**浏览器访问**。开机自启同步 Windows 启动应用状态，在系统中禁用后会显示关闭，可从工作台重新开启。浏览器访问默认关闭。开启时由工作台启动内置服务。可选择系统默认浏览器、检测到的浏览器或手动选择 EXE。开启后下次正常启动自动打开所选浏览器，关闭后下次启动恢复 Tauri 窗口；静默启动仍驻留托盘。服务只监听本机回环地址，与原生桌面使用同一数据库。服务启动失败时会退回桌面窗口。
 
-组件由发布流程单独生成并作为同版本 Release 资产上传；尚未发布对应资产时会保留原启动方式并提示下载失败。源码模式若已安装 `.runtime/.venv`，可复用 Python 环境与源码服务，无需下载。Java、LibreOffice 和 kkFileView 继续随主安装包提供，不随浏览器服务拆分；它们仍是安装包体积的主要来源。LibreOffice 自带的内部 Python 支持文件随引擎保留，工作台桌面核心不调用它们。
+旧版本下载的浏览器组件保留在原处，新版不再加载它。Java、LibreOffice 和 kkFileView 继续随主安装包提供，不随浏览器服务拆分；它们仍是安装包体积的主要来源。LibreOffice 自带的内部 Python 支持文件随引擎保留，工作台桌面核心不调用它们。
 
 「设置 → 通知」可启用 Windows 系统通知、钉钉通知，并设置每日提醒时间（默认 09:30，按 Windows 本地时间）。提醒时间调整后点击「应用」才生效，编辑过程中不触发重发，未应用就关闭设置会保留原时间。未完成任务在截止前一天、截止当天及逾期后的每天提醒；正常调度下，同一任务每个渠道每天发送一次，当日错过时间会在工作台运行后补发。修改截止日期后重新安排，完成或删除任务后取消。调度由原生托盘宿主执行，浏览器访问沿用同一后台；完全退出或电脑睡眠时暂停，不逐日补发历史提醒。
 
-钉钉首次填写企业内部应用的 Client ID、Client Secret、RobotCode 和接收手机号，开通机器人发送消息权限 `qyapi_robot_sendmsg` 及根据手机号获取成员基本信息权限 `qyapi_get_member_by_mobile`；通讯录授权范围须包含接收人，应用需已发布且接收人在可用范围内。密钥由当前 Windows 账户加密保存，默认显示圆点遮罩；点击眼睛按钮可查看原文，再次点击或关闭设置后恢复隐藏。普通设置读取不返回密钥，查看时才按当前配置版本单独解密读取，不影响配置保存状态；换机或更换 Windows 账户后需重新填写。Windows 和钉钉开关切换后立即保存，「完成」只关闭设置窗口。Windows 开启后即可测试。钉钉先开启开关解锁表单，点击「发送测试消息」后自动获取访问令牌、按手机号查询 UserID 并发送单聊测试消息；钉钉受理后才允许「保存」并启用通知，修改任一钉钉字段后需重新测试。保存后任务提醒直接使用绑定的 UserID，不重复查手机号；手机号由当前 Windows 账户加密保存在本机，保存后及重新打开设置时会显示；更换失败保留原绑定。访问令牌由工作台按有效期自动获取和刷新，无需填写 CorpId、AgentId 或手工查找 UserID。关闭钉钉开关立即停用，未保存即关闭设置会丢弃该草稿。通知配置生效后立即重新检查前一天、当天及逾期任务。重新开启 Windows 或钉钉通知时，对应渠道会重新提醒；钉钉配置更新并保存后重新发送钉钉提醒。修改每日提醒时间后，所有已开启渠道均重新提醒，包含当天已成功提醒的任务。钉钉开关与表单分别保存：已保存有效配置时，重新开启立即恢复通知；首次填写或修改表单仍需测试成功后点击「保存」生效。可发送测试消息，发送记录显示实际提交结果，失败可重试。Windows 通知使用现有安装快捷方式的应用标识；系统免打扰、通知关闭等可能影响弹出，系统提交成功和钉钉受理均不代表用户已读。
+钉钉首次填写企业内部应用的 Client ID、Client Secret、RobotCode 和接收手机号，开通机器人发送消息权限 `qyapi_robot_sendmsg` 及根据手机号获取成员基本信息权限 `qyapi_get_member_by_mobile`；通讯录授权范围须包含接收人，应用需已发布且接收人在可用范围内。密钥由当前 Windows 账户加密保存。眼睛按钮仅显示本次输入的密钥，已保存的密钥只显示遮罩，留空沿用原值；换机或更换 Windows 账户后需重新填写。Windows 和钉钉开关切换后立即保存，「完成」只关闭设置窗口。Windows 开启后即可测试。钉钉先开启开关解锁表单，点击「发送测试消息」后自动获取访问令牌、按手机号查询 UserID 并发送单聊测试消息；钉钉受理后才允许「保存」并启用通知，修改任一钉钉字段后需重新测试。保存后任务提醒直接使用绑定的 UserID，不重复查手机号；手机号由当前 Windows 账户加密保存在本机，保存后及重新打开设置时会显示；更换失败保留原绑定。访问令牌由工作台按有效期自动获取和刷新，无需填写 CorpId、AgentId 或手工查找 UserID。关闭钉钉开关立即停用，未保存即关闭设置会丢弃该草稿。通知配置生效后立即重新检查前一天、当天及逾期任务。重新开启 Windows 或钉钉通知时，对应渠道会重新提醒；钉钉配置更新并保存后重新发送钉钉提醒。修改每日提醒时间后，所有已开启渠道均重新提醒，包含当天已成功提醒的任务。钉钉开关与表单分别保存：已保存有效配置时，重新开启立即恢复通知；首次填写或修改表单仍需测试成功后点击「保存」生效。可发送测试消息，发送记录显示实际提交结果，失败可重试。Windows 通知使用现有安装快捷方式的应用标识；系统免打扰、通知关闭等可能影响弹出，系统提交成功和钉钉受理均不代表用户已读。
 
 通知迁移前自动保留 `workspace.before-task-notifications.db`，提醒重检升级前保留 `workspace.before-notification-recheck.db`，草稿测试升级前保留 `workspace.before-notification-draft-tests.db`，手机号回显升级前保留 `workspace.before-notification-phone-display.db`，配置重检升级前保留 `workspace.before-notification-settings-recheck.db`；需要回退程序时，完全退出工作台并保管当前数据库，再使用该备份还原升级前数据库。备份不包含升级后的新增或修改。
 
@@ -105,7 +105,7 @@ cargo build --locked --manifest-path src-tauri/Cargo.toml
 <details>
 <summary>保留的 Python/HTTP 开发入口</summary>
 
-旧 Python 桌面入口与 Tauri/HTTP 联调入口继续保留供兼容调试，需 Python 3.12 x64。联调预览使用独立数据库及 WebView2 配置。
+旧 Python 桌面入口与 Tauri/HTTP 联调入口仅供兼容调试，需 Python 3.12 x64。旧快捷方式的 --desktop-host 参数只用于查找同目录 Tauri 窗口，启动时不再加载 C# 宿主。联调预览使用独立数据库及 WebView2 配置。
 
 ```powershell
 py -3.12 -m venv .runtime\.venv
@@ -117,6 +117,8 @@ py -3.12 -m venv .runtime\.venv
 </details>
 
 ### 测试与构建
+
+浏览器测试默认使用 Edge。需要指定本机 Chromium 内核浏览器时，在测试进程中将环境变量 DBA_TEST_BROWSER 设为浏览器 EXE 的绝对路径。
 
 ```powershell
 .\.runtime\.venv\Scripts\python.exe -m pip install -r server\requirements-dev.txt
@@ -130,7 +132,7 @@ Pop-Location
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
-前端构建输出到 `server/frontend_dist`。Windows 安装包使用 [构建脚本](packaging/windows/build-installer.ps1) 生成：Rust Release EXE 内嵌前端，主安装包只包含原生宿主、完整预览引擎及 WebView2 引导程序。打包时仅移除 kkFileView 中 Windows 无法使用的 Linux JavaCPP 二进制依赖，校验保留库及预览资产完整性。独立浏览器服务由 [组件构建脚本](packaging/windows/build-browser-component.ps1) 生成 ZIP 和校验文件；主程序默认不携带 Python、FastAPI 或 Python 桌面依赖。
+前端构建输出到 `server/frontend_dist`。Windows 安装包使用 [构建脚本](packaging/windows/build-installer.ps1) 生成：Rust Release EXE 内嵌前端，主安装包只包含原生宿主、完整预览引擎及 WebView2 引导程序。打包时仅移除 kkFileView 中 Windows 无法使用的 Linux JavaCPP 二进制依赖，校验保留库及预览资产完整性。浏览器服务与原生宿主一起编译，发布时只需安装程序及校验文件。Python 仍用于构建工具、兼容联调和历史数据测试。
 
 运行依赖使用基础版 Uvicorn；开发热重载使用的 `watchfiles` 单独列在 `server/requirements-dev.txt`，开发调试前请安装该清单。
 

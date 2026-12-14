@@ -1,6 +1,7 @@
+use crate::desktop_db::Caller;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
-use tauri::{State, WebviewWindow};
+use tauri::State;
 
 use crate::desktop_db::{self, CommandError, Result, Workspace};
 use crate::search::register_title_matching;
@@ -73,16 +74,7 @@ pub struct TaskFilter {
     archived: bool,
 }
 
-#[derive(Serialize)]
-pub struct TaskPage {
-    total: i64,
-    items: Vec<Task>,
-    page: i64,
-    page_size: i64,
-    pages: i64,
-    has_next: bool,
-    has_previous: bool,
-}
+pub type TaskPage = desktop_db::Page<Task>;
 
 fn list(conn: &Connection, filter: TaskFilter) -> Result<TaskPage> {
     register_title_matching(conn)?;
@@ -124,16 +116,7 @@ fn list(conn: &Connection, filter: TaskFilter) -> Result<TaskPage> {
             task_row,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let pages = total.div_euclid(page_size) + i64::from(total % page_size != 0);
-    Ok(TaskPage {
-        total,
-        items,
-        page,
-        page_size,
-        pages,
-        has_next: page < pages,
-        has_previous: page > 1 && pages > 0,
-    })
+    Ok(TaskPage::new(total, items, page, page_size))
 }
 
 fn detail(conn: &Connection, id: i64) -> Result<Task> {
@@ -143,7 +126,7 @@ fn detail(conn: &Connection, id: i64) -> Result<Task> {
         task_row,
     )
     .optional()?
-    .ok_or_else(|| CommandError::new(404, "Task not found"))
+    .ok_or_else(|| CommandError::new(404, "任务不存在或已删除。"))
 }
 
 #[derive(Default, Deserialize)]
@@ -186,10 +169,7 @@ fn create(conn: &Connection, input: TaskInput) -> Result<Task> {
 
 fn expected_revision(revision: i64) -> Result<()> {
     if revision < 1 {
-        return Err(CommandError::new(
-            400,
-            "If-Match must contain a positive revision",
-        ));
+        return Err(CommandError::new(400, "记录版本无效，请刷新后重试。"));
     }
     Ok(())
 }
@@ -204,12 +184,9 @@ fn check_changed(conn: &Connection, id: i64, changed: usize) -> Result<()> {
         |row| row.get::<_, bool>(0),
     )?;
     if exists {
-        Err(CommandError::new(
-            409,
-            "Record was changed by another client",
-        ))
+        Err(CommandError::revision_conflict())
     } else {
-        Err(CommandError::new(404, "Record not found"))
+        Err(CommandError::new(404, "记录不存在或已删除。"))
     }
 }
 
@@ -252,7 +229,7 @@ fn update(conn: &Connection, id: i64, revision: i64, input: TaskInput) -> Result
 
 #[tauri::command]
 pub async fn tasks_list(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     filter: TaskFilter,
 ) -> Result<TaskPage> {
@@ -261,7 +238,7 @@ pub async fn tasks_list(
 
 #[tauri::command]
 pub async fn tasks_detail(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
 ) -> Result<Task> {
@@ -270,7 +247,7 @@ pub async fn tasks_detail(
 
 #[tauri::command]
 pub async fn tasks_create(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     input: TaskInput,
     csrf_token: String,
@@ -289,7 +266,7 @@ pub async fn tasks_create(
 
 #[tauri::command]
 pub async fn tasks_update(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
     revision: i64,
@@ -310,7 +287,7 @@ pub async fn tasks_update(
 
 #[tauri::command]
 pub async fn tasks_delete(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
     revision: i64,

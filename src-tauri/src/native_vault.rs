@@ -74,7 +74,7 @@ pub fn validate_item(item: &Value, user: i64) -> Result<()> {
         || item["envelope_version"].as_i64().unwrap_or(1) != 1
         || crypto::text(item, "aad")? != format!("dba-vault:item:{user}:{key}:v1")
     {
-        return Err(crypto::error("Invalid vault item envelope"));
+        return Err(crypto::error("保险箱条目密文格式无效。"));
     }
     let nonce = crypto::decoded(crypto::text(item, "nonce")?)?;
     let ciphertext = crypto::text(item, "ciphertext")?;
@@ -82,14 +82,14 @@ pub fn validate_item(item: &Value, user: i64) -> Result<()> {
         || !(16..=131072).contains(&ciphertext.len())
         || crypto::decoded(ciphertext)?.len() < 16
     {
-        return Err(crypto::error("Invalid vault item envelope"));
+        return Err(crypto::error("保险箱条目密文格式无效。"));
     }
     Ok(())
 }
 fn insert_item(conn: &Connection, user: i64, item: &Value) -> Result<i64> {
     validate_item(item, user)?;
     conn.execute("INSERT INTO vault_items(user_id,item_key,envelope_version,ciphertext,nonce,aad) VALUES(?1,?2,1,?3,?4,?5)",params![user,crypto::text(item,"item_key")?,crypto::text(item,"ciphertext")?,crypto::text(item,"nonce")?,crypto::text(item,"aad")?])
-        .map_err(|_|CommandError::new(409,"Vault item key or nonce already exists"))?;
+        .map_err(|_|CommandError::new(409,"条目标识或加密随机数重复，请重新保存。"))?;
     Ok(conn.last_insert_rowid())
 }
 fn replace_password(
@@ -107,6 +107,21 @@ fn replace_password(
     state.blocked.insert(user);
     Ok(Value::Null)
 }
+// 备份目录暂时不可用时仍允许解锁，前端单独反馈备份状态。
+fn unlock_grant(
+    conn: &Connection,
+    state: &mut RuntimeData,
+    user: i64,
+    profile: &Value,
+    key: &[u8],
+    dek: &[u8],
+) -> Result<Value> {
+    let ready = backups::prepare_key(conn, &state.root, user, profile, dek).is_ok();
+    let mut grant = state.grant(user, crypto::text(profile, "wrapped_dek")?, key);
+    grant["backup_ready"] = json!(ready);
+    Ok(grant)
+}
+
 pub fn request(
     conn: &Connection,
     state: &mut RuntimeData,
@@ -118,18 +133,12 @@ pub fn request(
 ) -> Result<Value> {
     let route = url.path().trim_start_matches("/api/vault/");
     match (method, route) {
-        ("GET", "profile") => {
-            let profile = backups::profile(conn, user).ok();
-            let questions_set = !questions(conn, user)?.is_empty();
-            Ok(
-                json!({"initialized":profile.is_some(),"profile":profile,"questions_set":questions_set}),
-            )
-        }
+        ("GET", "profile") => crate::account::profile_status(conn, user),
         ("GET", "recovery-public-key") => crypto::public_key(&state.root),
         ("POST", "profile") => {
             if body["envelope_version"].as_i64().unwrap_or(1) != 1 || body["kdf_name"] != "argon2id"
             {
-                return Err(crypto::error("Unsupported vault profile"));
+                return Err(crypto::error("不支持此保险箱格式。"));
             }
             let memory = body["kdf_memory_kib"].as_i64().unwrap_or(65536);
             let iterations = body["kdf_iterations"].as_i64().unwrap_or(3);
@@ -138,7 +147,7 @@ pub fn request(
                 || !(3..=12).contains(&iterations)
                 || !(1..=4).contains(&parallel)
             {
-                return Err(crypto::error("Invalid Argon2id parameters"));
+                return Err(crypto::error("主密码派生参数无效。"));
             }
             for (name, length) in [
                 ("kdf_salt", 16),
@@ -147,25 +156,20 @@ pub fn request(
                 ("recovery_wrapped_dek", 384),
             ] {
                 if crypto::decoded(crypto::text(body, name)?)?.len() != length {
-                    return Err(crypto::error("Invalid vault profile envelope"));
+                    return Err(crypto::error("保险箱密钥格式无效。"));
                 }
             }
             if body["recovery_key_id"] != crypto::public_key(&state.root)?["key_id"] {
-                return Err(CommandError::new(
-                    409,
-                    "Recovery key changed; refresh and retry",
-                ));
+                return Err(CommandError::new(409, "恢复密钥已更改，请刷新后重试。"));
             }
-            conn.execute("INSERT INTO vault_profiles(user_id,envelope_version,kdf_name,kdf_salt,kdf_memory_kib,kdf_iterations,kdf_parallelism,wrapped_dek,wrapped_dek_nonce,recovery_wrapped_dek,recovery_key_id) VALUES(?1,1,'argon2id',?2,?3,?4,?5,?6,?7,?8,?9)",params![user,crypto::text(body,"kdf_salt")?,memory,iterations,parallel,crypto::text(body,"wrapped_dek")?,crypto::text(body,"wrapped_dek_nonce")?,crypto::text(body,"recovery_wrapped_dek")?,crypto::text(body,"recovery_key_id")?]).map_err(|_|CommandError::new(409,"Vault is already initialized"))?;
+            conn.execute("INSERT INTO vault_profiles(user_id,envelope_version,kdf_name,kdf_salt,kdf_memory_kib,kdf_iterations,kdf_parallelism,wrapped_dek,wrapped_dek_nonce,recovery_wrapped_dek,recovery_key_id) VALUES(?1,1,'argon2id',?2,?3,?4,?5,?6,?7,?8,?9)",params![user,crypto::text(body,"kdf_salt")?,memory,iterations,parallel,crypto::text(body,"wrapped_dek")?,crypto::text(body,"wrapped_dek_nonce")?,crypto::text(body,"recovery_wrapped_dek")?,crypto::text(body,"recovery_key_id")?]).map_err(|_|CommandError::new(409,"保险箱已创建，请刷新后解锁。"))?;
             insert_questions(conn, user, body)?;
             backups::profile(conn, user)
         }
         ("POST", "unlock") => {
             let (profile, key, dek) = verified(conn, state, user, body)?;
-            // Unlock remains available if a backup directory is temporarily offline.
-            let _ = backups::prepare_key(conn, &state.root, user, &profile, &dek);
             state.blocked.remove(&user);
-            Ok(state.grant(user, crypto::text(&profile, "wrapped_dek")?, &key))
+            unlock_grant(conn, state, user, &profile, &key, &dek)
         }
         ("DELETE", "unlock") => {
             if query(url, "block_auto_unlock").as_deref() != Some("false") {
@@ -196,7 +200,7 @@ pub fn request(
         ("PUT", "auto-unlock") => {
             let enabled = body["enabled"]
                 .as_bool()
-                .ok_or_else(|| crypto::error("Invalid auto-unlock setting"))?;
+                .ok_or_else(|| crypto::error("自动解锁设置无效。"))?;
             if enabled {
                 let grant = state.access(conn, user, token)?;
                 windows::save_credential(&state.db, user, &grant.envelope, &grant.key)?;
@@ -209,7 +213,7 @@ pub fn request(
             if state.blocked.contains(&user) {
                 return Ok(Value::Null);
             }
-            let Ok(profile) = backups::profile(conn, user) else {
+            let Some(profile) = backups::optional_profile(conn, user)? else {
                 return Ok(Value::Null);
             };
             let Some(key) =
@@ -220,8 +224,7 @@ pub fn request(
             let Ok(dek) = crypto::decrypt_profile(&profile, &key, user) else {
                 return Ok(Value::Null);
             };
-            let _ = backups::prepare_key(conn, &state.root, user, &profile, &dek);
-            let mut grant = state.grant(user, crypto::text(&profile, "wrapped_dek")?, &key);
+            let mut grant = unlock_grant(conn, state, user, &profile, &key, &dek)?;
             grant["data_key"] = json!(crypto::encoded(&dek));
             Ok(grant)
         }
@@ -251,7 +254,7 @@ pub fn request(
             }
             let answers = body["answers"]
                 .as_array()
-                .ok_or_else(|| crypto::error("Invalid answers"))?;
+                .ok_or_else(|| crypto::error("密保答案无效。"))?;
             let mut matches = answers.len() == questions.len();
             for (index, question) in questions.iter().enumerate() {
                 matches &= crypto::verify_answer(
@@ -331,11 +334,6 @@ pub fn request(
                 crypto::text(body, "new_master_password")?,
             )
         }
-        ("POST", "recovery/confirm") => {
-            state.access(conn, user, token)?;
-            conn.execute("UPDATE vault_profiles SET recovery_confirmed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE user_id=?1",[user])?;
-            Ok(json!({"confirmed":true}))
-        }
         ("GET", "items") => {
             state.access(conn, user, token)?;
             let page = query(url, "page")
@@ -351,11 +349,10 @@ pub fn request(
                 [user],
                 |r| r.get(0),
             )?;
-            let pages = (total + size - 1) / size;
             let items=query_rows(conn,"SELECT id,item_key,envelope_version,ciphertext,nonce,aad,revision,created_at,updated_at FROM vault_items WHERE user_id=?1 ORDER BY updated_at DESC,id DESC LIMIT ?2 OFFSET ?3",params![user,size,page.saturating_sub(1).saturating_mul(size)])?;
-            Ok(
-                json!({"total":total,"items":items,"page":page,"page_size":size,"pages":pages,"has_next":page<pages,"has_previous":page>1&&pages>0}),
-            )
+            Ok(json!(crate::desktop_db::Page::new(
+                total, items, page, size
+            )))
         }
         ("POST", "items") => {
             state.access(conn, user, token)?;
@@ -452,7 +449,7 @@ pub fn request(
             if ![0, 6, 12, 24, 48, 168].contains(&interval)
                 || ![3, 5, 10, 15, 20, 30, 50].contains(&retention)
             {
-                return Err(crypto::error("Invalid backup settings"));
+                return Err(crypto::error("备份设置无效。"));
             }
             conn.execute("INSERT INTO vault_backup_settings(user_id,interval_hours,retention) VALUES(?1,?2,?3) ON CONFLICT(user_id) DO UPDATE SET interval_hours=excluded.interval_hours,retention=excluded.retention",params![user,interval,retention])?;
             backups::policy(conn, &state.root, user)
@@ -491,7 +488,7 @@ pub fn request(
             state.access(conn, user, token)?;
             let (profile, _, dek) = verified(conn, state, user, body)?;
             if body["confirm"] != "RESTORE" {
-                return Err(crypto::error("Restore confirmation is required"));
+                return Err(crypto::error("请先确认恢复操作。"));
             }
             let items = body["items"]
                 .as_array()
@@ -543,19 +540,21 @@ pub fn request(
             let mut items=query_rows(conn,"SELECT id AS legacy_id,site_name AS site,site_url AS url,username,password_enc,category,notes,is_favorite AS favorite FROM passwords ORDER BY id",[])?;
             let key = Zeroizing::new(
                 fs::read_to_string(state.root.join(".workspace_secret"))
-                    .map_err(|_| CommandError::new(409, "Legacy vault key is unavailable"))?,
+                    .map_err(|_| CommandError::new(409, "无法读取旧版保险箱密钥。"))?,
             );
             let fernet = fernet::Fernet::new(key.trim())
-                .ok_or_else(|| CommandError::new(409, "Legacy vault key is invalid"))?;
+                .ok_or_else(|| CommandError::new(409, "旧版保险箱密钥无效。"))?;
             for item in &mut items {
                 let ciphertext = item["password_enc"].as_str().unwrap_or("");
                 let password = if ciphertext.is_empty() {
                     String::new()
                 } else {
-                    String::from_utf8(fernet.decrypt(ciphertext).map_err(|_| {
-                        CommandError::new(409, "Legacy vault entry cannot be decrypted")
-                    })?)
-                    .map_err(|_| crypto::error("Invalid legacy entry"))?
+                    String::from_utf8(
+                        fernet
+                            .decrypt(ciphertext)
+                            .map_err(|_| CommandError::new(409, "旧版保险箱条目解密失败。"))?,
+                    )
+                    .map_err(|_| crypto::error("旧版条目无效。"))?
                 };
                 item["password"] = json!(password);
                 item["favorite"] = json!(item["favorite"].as_i64().unwrap_or(0) != 0);
@@ -572,7 +571,7 @@ pub fn request(
             if body["expected_source_count"].as_u64() != Some(ids.len() as u64) {
                 return Err(CommandError::new(
                     409,
-                    "Legacy migration counts do not match",
+                    "旧版保险箱条目数量不一致，请核对后再迁移。",
                 ));
             }
             for id in &ids {
@@ -583,7 +582,7 @@ pub fn request(
                 )? {
                     return Err(CommandError::new(
                         409,
-                        "Legacy migration counts do not match",
+                        "旧版保险箱条目数量不一致，请核对后再迁移。",
                     ));
                 }
             }
@@ -595,30 +594,33 @@ pub fn request(
             state.access(conn, user, token)?;
             let id = route[6..]
                 .parse::<i64>()
-                .map_err(|_| crypto::error("Invalid item id"))?;
+                .map_err(|_| crypto::error("条目标识无效。"))?;
             let revision = if method == "DELETE" {
                 query(url, "revision").and_then(|v| v.parse().ok())
             } else {
                 body["revision"].as_i64()
             }
-            .ok_or_else(|| CommandError::new(428, "revision is required"))?;
+            .ok_or_else(|| CommandError::new(428, "缺少记录版本，请刷新后重试。"))?;
             if method == "DELETE" {
                 if conn.execute(
                     "DELETE FROM vault_items WHERE id=?1 AND user_id=?2 AND revision=?3",
                     params![id, user, revision],
                 )? != 1
                 {
-                    return Err(CommandError::new(409, "Vault item conflict or not found"));
+                    return Err(CommandError::new(
+                        409,
+                        "保险箱条目已更改或删除，请刷新后重试。",
+                    ));
                 }
                 return Ok(json!({"ok":true}));
             }
             if method != "PUT" {
-                return Err(CommandError::new(405, "Method not allowed"));
+                return Err(CommandError::new(405, "不支持此操作。"));
             }
             validate_item(body, user)?;
-            let affected=conn.execute("UPDATE vault_items SET ciphertext=?1,nonce=?2,aad=?3,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=?4 AND user_id=?5 AND item_key=?6 AND revision=?7",params![crypto::text(body,"ciphertext")?,crypto::text(body,"nonce")?,crypto::text(body,"aad")?,id,user,crypto::text(body,"item_key")?,revision]).map_err(|_|CommandError::new(409,"Vault nonce was already used"))?;
+            let affected=conn.execute("UPDATE vault_items SET ciphertext=?1,nonce=?2,aad=?3,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=?4 AND user_id=?5 AND item_key=?6 AND revision=?7",params![crypto::text(body,"ciphertext")?,crypto::text(body,"nonce")?,crypto::text(body,"aad")?,id,user,crypto::text(body,"item_key")?,revision]).map_err(|_|CommandError::new(409,"加密随机数已使用，请重新保存。"))?;
             if affected != 1 {
-                return Err(CommandError::new(409, "Vault item conflict"));
+                return Err(CommandError::new(409, "保险箱条目已更改，请刷新后重试。"));
             }
             Ok(query_rows(
                 conn,
@@ -644,10 +646,10 @@ pub fn request(
                         .map_err(|_| CommandError::storage())?;
                     Ok(json!({"replacement":backups::scheduled(conn,&state.root,user,true)?}))
                 }
-                _ => Err(CommandError::new(405, "Method not allowed")),
+                _ => Err(CommandError::new(405, "不支持此操作。")),
             }
         }
-        _ => Err(CommandError::new(404, "Unknown vault endpoint")),
+        _ => Err(CommandError::new(404, "不支持此保险箱操作。")),
     }
 }
 fn percent_decoded(value: &str) -> String {

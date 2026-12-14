@@ -28,7 +28,8 @@ def test_probe_skips_network_requests_when_port_is_free(monkeypatch):
         listener.bind((host, 0))
         port = listener.getsockname()[1]
     monkeypatch.setattr(
-        desktop_service.urllib.request, "urlopen",
+        desktop_service.urllib.request,
+        "urlopen",
         lambda *args, **kwargs: pytest.fail("Unused port must not wait for HTTP"),
     )
 
@@ -98,25 +99,15 @@ def test_local_opening_configuration_is_scoped_and_does_not_enable_execution(lau
     assert environment["DBA_ALLOWED_LOCAL_ACTIONS"] == "edit,folder,open"
 
 
-def test_native_host_uses_the_launchers_python_environment(launcher, tmp_path, monkeypatch):
-    host = tmp_path / "DBA工作台.exe"
-    host.touch()
-    version = launcher.sys.version_info
-    runtime = tmp_path / f"python{version.major}{version.minor}.dll"
-    runtime.touch()
-    monkeypatch.setattr(launcher.sys, "base_prefix", str(tmp_path))
-    monkeypatch.setattr(launcher, "LOG_DIR", tmp_path)
-    monkeypatch.setattr(launcher, "LOG_PATH", tmp_path / "server.log")
-    monkeypatch.setattr(launcher.time, "sleep", lambda _: None)
-    monkeypatch.setattr(launcher, "probe_service", lambda: "dba")
+def test_legacy_shortcut_reuses_tauri_without_loading_csharp(launcher, tmp_path, monkeypatch):
+    host = tmp_path / "旧宿主.exe"
+    window = tmp_path / "dba-workbench-tauri.exe"
+    window.touch()
+    monkeypatch.setattr(launcher, "probe_service", lambda: "down")
     calls = []
-    monkeypatch.setattr(launcher.subprocess, "Popen", lambda command, **kwargs: calls.append((command, kwargs)))
-
-    assert launcher.start_server(host)
-    command, options = calls[0]
-    assert command == [str(host), str(runtime), launcher.sys.executable, "desktop.py"]
-    assert options["env"]["DBA_SOURCE_DESKTOP_HOST"] == str(host)
-    assert options["env"]["DBA_DATA_DIR"] == str(launcher.SERVER_DIR)
+    monkeypatch.setattr(launcher, "start_server", lambda **kwargs: calls.append(kwargs) or True)
+    launcher.main(host)
+    assert calls == [{"tauri_host": window}]
 
 
 def test_empty_local_opening_configuration_is_rejected(launcher):
@@ -128,7 +119,15 @@ def test_empty_local_opening_configuration_is_rejected(launcher):
 def test_explicit_scan_permission_stays_scoped_to_roots(launcher, tmp_path, monkeypatch):
     import json
 
-    launcher.LOCAL_CONFIG.write_text(json.dumps({"allowed_roots": [str(tmp_path)], "allowed_actions": ["check", "edit", "folder", "open", "scan", "pick-folder"]}), encoding="utf-8")
+    launcher.LOCAL_CONFIG.write_text(
+        json.dumps(
+            {
+                "allowed_roots": [str(tmp_path)],
+                "allowed_actions": ["check", "edit", "folder", "open", "scan", "pick-folder"],
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(launcher, "LOG_DIR", tmp_path)
     monkeypatch.setattr(launcher, "LOG_PATH", tmp_path / "server.log")
     monkeypatch.setattr(launcher.time, "sleep", lambda _: None)
@@ -146,7 +145,9 @@ def test_explicit_scan_permission_stays_scoped_to_roots(launcher, tmp_path, monk
 def test_local_configuration_never_enables_run(launcher, actions):
     import json
 
-    launcher.LOCAL_CONFIG.write_text(json.dumps({"allowed_roots": ["D:\\Database"], "allowed_actions": actions}), encoding="utf-8")
+    launcher.LOCAL_CONFIG.write_text(
+        json.dumps({"allowed_roots": ["D:\\Database"], "allowed_actions": actions}), encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="allowed_actions"):
         launcher.start_server()
 
@@ -173,15 +174,21 @@ def test_running_service_is_reused_and_opened_in_edge(launcher, tmp_path, monkey
 def test_new_server_owns_browser_and_tray_lifecycle(launcher, monkeypatch):
     monkeypatch.setattr(launcher, "probe_service", lambda: "down")
     monkeypatch.setattr(launcher, "start_server", lambda: True)
-    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *args, **kwargs: pytest.fail("launcher must not open a second browser"))
-    monkeypatch.setattr(launcher, "open_workbench", lambda *args: pytest.fail("launcher must not open a second browser"))
+    monkeypatch.setattr(
+        launcher.subprocess, "Popen", lambda *args, **kwargs: pytest.fail("launcher must not open a second browser")
+    )
+    monkeypatch.setattr(
+        launcher, "open_workbench", lambda *args: pytest.fail("launcher must not open a second browser")
+    )
 
     launcher.main()
 
 
 def test_logon_does_not_raise_an_existing_window(launcher, monkeypatch):
     monkeypatch.setattr(launcher, "probe_service", lambda: "dba")
-    monkeypatch.setattr(launcher.desktop_window, "activate", lambda _: pytest.fail("logon must not activate an existing window"))
+    monkeypatch.setattr(
+        launcher.desktop_window, "activate", lambda _: pytest.fail("logon must not activate an existing window")
+    )
     launcher.main(on_logon=True)
     assert launcher.os.environ["DBA_ON_LOGON"] == "true"
     monkeypatch.delenv("DBA_ON_LOGON")

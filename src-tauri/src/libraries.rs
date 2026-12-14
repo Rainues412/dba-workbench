@@ -1,7 +1,8 @@
+use crate::desktop_db::Caller;
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use tauri::{State, WebviewWindow};
+use tauri::State;
 
 use crate::desktop_db::{self, expected_revision, query_rows, CommandError, Result, Workspace};
 use crate::search::register_title_matching;
@@ -146,11 +147,7 @@ fn list(conn: &Connection, library: Library, user_id: i64, filter: Filter) -> Re
             (page - 1).saturating_mul(page_size)
         ],
     )?;
-    let pages = total.div_euclid(page_size) + i64::from(total % page_size != 0);
-    Ok(
-        json!({ "total": total, "items": items, "page": page, "page_size": page_size, "pages": pages,
-        "has_next": page < pages, "has_previous": page > 1 && pages > 0 }),
-    )
+    Ok(json!(desktop_db::Page::new(total, items, page, page_size)))
 }
 
 fn record(conn: &Connection, library: Library, id: i64) -> Result<Value> {
@@ -160,7 +157,7 @@ fn record(conn: &Connection, library: Library, id: i64) -> Result<Value> {
         [id],
     )?
     .pop()
-    .ok_or_else(|| CommandError::new(404, "Record not found"))
+    .ok_or_else(|| CommandError::new(404, "记录不存在或已删除。"))
 }
 
 fn text<'a>(input: &'a Map<String, Value>, field: &str) -> Result<Option<&'a str>> {
@@ -227,10 +224,7 @@ fn update(
         return Ok(old);
     }
     if old["revision"].as_i64() != Some(revision) {
-        return Err(CommandError::new(
-            409,
-            "Record was changed by another client",
-        ));
+        return Err(CommandError::revision_conflict());
     }
     if matches!(library, Library::Scripts) {
         if text(&input, "content")?.is_some_and(|content| old["content"].as_str() != Some(content))
@@ -260,7 +254,7 @@ fn update(
 
 #[tauri::command]
 pub async fn library_list(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     library: Library,
     filter: Filter,
@@ -273,7 +267,7 @@ pub async fn library_list(
 
 #[tauri::command]
 pub async fn library_facets(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     library: Library,
 ) -> Result<Value> {
@@ -296,7 +290,7 @@ pub async fn library_facets(
 
 #[tauri::command]
 pub async fn library_detail(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     library: Library,
     id: i64,
@@ -317,7 +311,7 @@ pub async fn library_detail(
 
 #[tauri::command]
 pub async fn library_create(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     library: Library,
     input: Map<String, Value>,
@@ -337,7 +331,7 @@ pub async fn library_create(
 
 #[tauri::command]
 pub async fn library_update(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     library: Library,
     id: i64,
@@ -359,7 +353,7 @@ pub async fn library_update(
 
 #[tauri::command]
 pub async fn library_delete(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     library: Library,
     id: i64,
@@ -377,10 +371,7 @@ pub async fn library_delete(
             expected_revision(revision)?;
             let old = record(conn, library, id)?;
             if old["revision"].as_i64() != Some(revision) {
-                return Err(CommandError::new(
-                    409,
-                    "Record was changed by another client",
-                ));
+                return Err(CommandError::revision_conflict());
             }
             conn.execute(
                 &format!(
@@ -397,21 +388,18 @@ pub async fn library_delete(
 
 #[tauri::command]
 pub async fn script_version(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
     version: i64,
 ) -> Result<Value> {
     desktop_db::read(window, &workspace, move |conn| query_rows(conn,
         "SELECT version, content, created_at FROM script_versions WHERE script_id = ?1 AND version = ?2 ORDER BY id DESC LIMIT 1",
-        params![id, version])?.pop().ok_or_else(|| CommandError::new(404, "Script version not found"))).await
+        params![id, version])?.pop().ok_or_else(|| CommandError::new(404, "脚本版本不存在。"))).await
 }
 
 #[tauri::command]
-pub async fn script_recent_views(
-    window: WebviewWindow,
-    workspace: State<'_, Workspace>,
-) -> Result<Value> {
+pub async fn script_recent_views(window: Caller, workspace: State<'_, Workspace>) -> Result<Value> {
     desktop_db::read_user(window, &workspace, false, |conn, user_id| {
         Ok(json!(query_rows(
             conn,
@@ -427,14 +415,14 @@ pub async fn script_recent_views(
 
 #[tauri::command]
 pub async fn script_record_view(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     id: i64,
     csrf_token: String,
 ) -> Result<()> {
     desktop_db::write_user(window, &workspace, csrf_token, "post", "scripts", Some(id), move |conn, user_id| {
         let changed = conn.execute("INSERT INTO script_usage(user_id, script_id) SELECT ?1, id FROM scripts WHERE id = ?2", params![user_id, id])?;
-        if changed == 0 { return Err(CommandError::new(404, "Script not found")); }
+        if changed == 0 { return Err(CommandError::new(404, "脚本不存在或已删除。")); }
         conn.execute("DELETE FROM script_usage WHERE user_id = ?1 AND viewed_at < datetime('now', '-30 days')", [user_id])?;
         Ok(())
     }).await

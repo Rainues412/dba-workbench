@@ -1,4 +1,5 @@
 """Windows desktop entry point used by the compiled distribution."""
+
 from __future__ import annotations
 
 import os
@@ -167,8 +168,12 @@ def _run_tauri(server, executable: Path, preferences: DesktopSettings, silent_st
         try:
             job = ProcessJob()
             process = subprocess.Popen(
-                [str(executable)], env=env, creationflags=subprocess.CREATE_NO_WINDOW,
-                stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr,
+                [str(executable)],
+                env=env,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                stdin=subprocess.DEVNULL,
+                stdout=sys.stdout,
+                stderr=sys.stderr,
             )
             job.assign(process.pid)
             while worker.is_alive() and process.poll() is None:
@@ -235,6 +240,7 @@ def _run_tray(server, ready: Future[None]) -> None:
 
         with Image.open(_tray_icon_path()) as source:
             icon = pystray.Icon("dba-workbench", source.copy(), APP_TITLE, menu)
+
     def setup(tray):
         try:
             tray.visible = True
@@ -281,11 +287,18 @@ def main() -> None:
 
     compiled = "__compiled__" in globals()
     name, command = startup_command(
-        Path(__file__), Path(sys.executable), compiled=compiled,
-        host=os.environ.get("DBA_SOURCE_DESKTOP_HOST", ""),
+        Path(__file__),
+        Path(sys.executable),
+        compiled=compiled,
     )
-    default_preferences = _data_directory() / "desktop-settings.json" if compiled else Path(__file__).resolve().parents[1] / ".runtime" / "desktop-settings.json"
-    preferences = DesktopSettings(Path(os.environ.get("DBA_DESKTOP_SETTINGS_FILE") or default_preferences), WindowsStartup(name, command))
+    default_preferences = (
+        _data_directory() / "desktop-settings.json"
+        if compiled
+        else Path(__file__).resolve().parents[1] / ".runtime" / "desktop-settings.json"
+    )
+    preferences = DesktopSettings(
+        Path(os.environ.get("DBA_DESKTOP_SETTINGS_FILE") or default_preferences), WindowsStartup(name, command)
+    )
     app.state.desktop_settings = preferences
     try:
         current = preferences.options()
@@ -309,17 +322,17 @@ def main() -> None:
             timeout_graceful_shutdown=10,
         )
         server = uvicorn.Server(config)
-        source_host = os.environ.get("DBA_SOURCE_DESKTOP_HOST", "")
         native_host = os.environ.get("DBA_TAURI_HOST")
         tauri_host = Path(native_host) if native_host else None
-        if tauri_host is None and source_host:
-            tauri_host = Path(source_host).with_name("dba-workbench-tauri.exe")
         if sys.platform == "win32" and not compiled and tauri_host is not None and tauri_host.is_file():
             preferences.native_window = True
             _run_tauri(server, tauri_host, preferences, silent_start)
             return
         window = desktop_window.create(
-            APP_TITLE, PORT, _tray_icon_path(), lambda: server.should_exit,
+            APP_TITLE,
+            PORT,
+            _tray_icon_path(),
+            lambda: server.should_exit,
             preferences.close_to_tray,
             lambda: setattr(server, "should_exit", True),
         )

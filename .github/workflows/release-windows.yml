@@ -89,9 +89,6 @@ jobs:
           }
           $releaseInstaller = Join-Path $assetRoot "DBA-Workbench-Setup-$version-x64.exe"
           $releaseChecksum = "$releaseInstaller.sha256"
-          $browserComponent = Join-Path $assetRoot "DBA-Workbench-Browser-Service-$version-windows-x64.zip"
-          $browserChecksum = "$browserComponent.sha256"
-          if (-not (Test-Path $browserComponent) -or -not (Test-Path $browserChecksum)) { throw "Browser service component was not generated." }
           Copy-Item -LiteralPath $installer -Destination $releaseInstaller
           $hash = (Get-FileHash -LiteralPath $releaseInstaller -Algorithm SHA256).Hash
           Set-Content -LiteralPath $releaseChecksum -Value "$hash *$(Split-Path -Leaf $releaseInstaller)" -Encoding ascii
@@ -101,8 +98,6 @@ jobs:
           gh release create $env:RELEASE_TAG `
             $releaseInstaller `
             $releaseChecksum `
-            $browserComponent `
-            $browserChecksum `
             --repo $env:GITHUB_REPOSITORY `
             --title "DBA 工作台 v$version" `
             --notes-file $notes `

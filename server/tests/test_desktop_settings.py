@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 import sys
@@ -119,9 +118,13 @@ def test_source_and_installed_startup_are_distinct_and_quote_paths(tmp_path):
     interpreter = tmp_path / "Python 环境" / "python.exe"
     interpreter.parent.mkdir()
     interpreter.with_name("pythonw.exe").touch()
-    name, command = startup_command(source, interpreter, compiled=False, host="D:\\启动 宿主.exe")
+    name, command = startup_command(source, interpreter, compiled=False)
     assert name.startswith("DBAWorkbench.Source.")
-    assert command == [str(interpreter.with_name("pythonw.exe")), str(source.parents[1] / "tools/windows/launch_dba_workbench.py"), "--desktop-host", "D:\\启动 宿主.exe", "--on-logon"]
+    assert command == [
+        str(interpreter.with_name("pythonw.exe")),
+        str(source.parents[1] / "tools/windows/launch_dba_workbench.py"),
+        "--on-logon",
+    ]
     installed_name, installed = startup_command(source, interpreter, compiled=True)
     assert installed_name == "DBAWorkbench" and installed == [str(interpreter.resolve()), "--on-logon"]
 
@@ -144,11 +147,23 @@ def test_settings_api_auth_csrf_revision_validation_and_errors(client, isolated_
     monkeypatch.setattr(app.state, "desktop_settings", preferences, raising=False)
     initial = client.get("/api/desktop/settings").json()
     assert client.put("/api/desktop/settings", json={"auto_start": True}).status_code == 428
-    response = client.put("/api/desktop/settings", headers={"If-Match": str(initial["revision"])}, json={"auto_start": True})
+    response = client.put(
+        "/api/desktop/settings", headers={"If-Match": str(initial["revision"])}, json={"auto_start": True}
+    )
     assert response.status_code == 200 and response.json()["auto_start"]
-    assert client.put("/api/desktop/settings", headers={"If-Match": str(initial["revision"])}, json={"silent_start": True}).status_code == 409
+    assert (
+        client.put(
+            "/api/desktop/settings", headers={"If-Match": str(initial["revision"])}, json={"silent_start": True}
+        ).status_code
+        == 409
+    )
     for payload in ({"auto_start": "false"}, {"silent_start": None}, {"command": "arbitrary.exe"}):
-        assert client.put("/api/desktop/settings", headers={"If-Match": str(response.json()["revision"])}, json=payload).status_code == 422
+        assert (
+            client.put(
+                "/api/desktop/settings", headers={"If-Match": str(response.json()["revision"])}, json=payload
+            ).status_code
+            == 422
+        )
     csrf = client.headers.pop("X-CSRF-Token")
     assert client.put("/api/desktop/settings", json={"auto_start": False}).status_code == 403
     client.headers["X-CSRF-Token"] = csrf

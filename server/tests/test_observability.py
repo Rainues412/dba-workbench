@@ -44,7 +44,7 @@ def test_error_envelope_distinguishes_common_failures(client: TestClient) -> Non
             headers={"If-Match": str(article["revision"])},
         ),
         409,
-        "CONFLICT",
+        "REVISION_CONFLICT",
     )
 
 
@@ -66,9 +66,7 @@ def test_unhandled_error_is_generic_and_has_request_id(client: TestClient) -> No
     assert "never-log" not in response.text
 
 
-def test_logs_are_redacted_and_audit_contains_metadata_only(
-    client: TestClient, isolated_app
-) -> None:
+def test_logs_are_redacted_and_audit_contains_metadata_only(client: TestClient, isolated_app) -> None:
     stream = io.StringIO()
     handler = logging.StreamHandler(stream)
     handler.setFormatter(JsonFormatter())
@@ -100,8 +98,15 @@ def test_logs_are_redacted_and_audit_contains_metadata_only(
         conn.row_factory = sqlite3.Row
         columns = {row[1] for row in conn.execute("PRAGMA table_info(audit_events)")}
         assert columns == {
-            "id", "request_id", "actor", "action", "object_type", "object_id",
-            "result", "source", "created_at",
+            "id",
+            "request_id",
+            "actor",
+            "action",
+            "object_type",
+            "object_id",
+            "result",
+            "source",
+            "created_at",
         }
         audit = dict(
             conn.execute(

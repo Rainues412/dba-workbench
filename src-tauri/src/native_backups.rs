@@ -14,13 +14,16 @@ use std::{
 pub const FORMAT: &str = "dba-vault-backup-v3";
 pub const PROFILE:&str="envelope_version,kdf_name,kdf_salt,kdf_memory_kib,kdf_iterations,kdf_parallelism,wrapped_dek,wrapped_dek_nonce,recovery_wrapped_dek,recovery_key_id,recovery_confirmed_at,created_at,updated_at";
 pub fn profile(conn: &Connection, user: i64) -> Result<Value> {
-    query_rows(
+    optional_profile(conn, user)?.ok_or_else(|| CommandError::new(404, "请先创建密码保险箱。"))
+}
+
+pub fn optional_profile(conn: &Connection, user: i64) -> Result<Option<Value>> {
+    Ok(query_rows(
         conn,
         &format!("SELECT {PROFILE} FROM vault_profiles WHERE user_id=?1"),
         [user],
     )?
-    .pop()
-    .ok_or_else(|| CommandError::new(404, "Vault is not initialized"))
+    .pop())
 }
 pub fn snapshot(conn: &Connection, user: i64) -> Result<Value> {
     let profile = profile(conn, user)?;
@@ -103,7 +106,7 @@ pub fn ensure_portable(data: &Path, user: i64, recipient: &str) -> Result<()> {
 }
 fn encrypt(bytes: &[u8], recipient: &str, armor: bool) -> Result<Vec<u8>> {
     let recipient = age::x25519::Recipient::from_str(recipient)
-        .map_err(|_| crypto::error("Invalid age recipient"))?;
+        .map_err(|_| crypto::error("备份接收密钥无效。"))?;
     let recipients = [recipient];
     let encryptor =
         age::Encryptor::with_recipients(recipients.iter().map(|r| r as &dyn age::Recipient))
@@ -167,11 +170,10 @@ pub fn policy(conn: &Connection, data: &Path, user: i64) -> Result<Value> {
     )?
     .pop()
     .unwrap_or(json!({"interval_hours":24,"retention":10}));
-    let key = profile(conn, user).ok().and_then(|p| {
-        key(conn, user, p["recovery_wrapped_dek"].as_str().unwrap_or(""))
-            .ok()
-            .flatten()
-    });
+    let key = match optional_profile(conn, user)? {
+        Some(profile) => key(conn, user, crypto::text(&profile, "recovery_wrapped_dek")?)?,
+        None => None,
+    };
     policy["portable_ready"] = json!(key.is_some());
     policy["key_exported"] = json!(key
         .as_ref()
@@ -238,6 +240,34 @@ fn fallback_kind(name: &str) -> &'static str {
         "manual"
     }
 }
+fn same_backup(left: &Path, right: &Path) -> Result<bool> {
+    use std::io::BufRead;
+    let open = |path: &Path| {
+        fs::File::open(path)
+            .map(std::io::BufReader::new)
+            .map_err(|_| CommandError::storage())
+    };
+    let (mut a, mut b) = (open(left)?, open(right)?);
+    loop {
+        let x = a.fill_buf().map_err(|_| CommandError::storage())?;
+        let y = b.fill_buf().map_err(|_| CommandError::storage())?;
+        let n = x.len().min(y.len());
+        if n == 0 {
+            return Ok(x.is_empty() && y.is_empty());
+        }
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        a.consume(n);
+        b.consume(n);
+    }
+}
+#[test]
+fn unreadable_backups_are_never_equal() {
+    let missing = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    assert!(same_backup(&missing, &missing).is_err());
+}
+
 pub fn prepare_directory(conn: &Connection, data: &Path, user: i64) -> Result<PathBuf> {
     let folder = root(data);
     safe_dir(&folder)?;
@@ -250,18 +280,12 @@ pub fn prepare_directory(conn: &Connection, data: &Path, user: i64) -> Result<Pa
         )
         .optional()?;
     if bound.is_some_and(|owner| owner != user) {
-        return Err(CommandError::new(
-            403,
-            "Backup directory belongs to the local vault",
-        ));
+        return Err(CommandError::new(403, "备份目录已绑定其他保险箱。"));
     }
     if bound.is_none() {
         let owner:Option<i64>=conn.query_row("SELECT u.id FROM users u JOIN memberships m ON m.user_id=u.id JOIN roles r ON r.id=m.role_id WHERE r.name='owner' AND u.is_active=1 ORDER BY u.id LIMIT 1",[],|r|r.get(0)).optional()?;
         if owner != Some(user) {
-            return Err(CommandError::new(
-                403,
-                "Backup directory belongs to the local vault",
-            ));
+            return Err(CommandError::new(403, "备份目录已绑定其他保险箱。"));
         }
         for previous in [
             folder.join(user.to_string()),
@@ -282,7 +306,7 @@ pub fn prepare_directory(conn: &Connection, data: &Path, user: i64) -> Result<Pa
                 let mut destination = folder.join(&name);
                 let mut suffix = 2;
                 while destination.exists() {
-                    if fs::read(&path).ok() == fs::read(&destination).ok() {
+                    if same_backup(&path, &destination)? {
                         break;
                     }
                     destination = folder.join(format!(

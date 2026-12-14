@@ -24,6 +24,7 @@ pub struct Files {
     capability_file: PathBuf,
     grants: Arc<Mutex<HashMap<String, (PathBuf, Instant)>>>,
     origin: String,
+    browser_origin: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
     pub viewer: Option<windows::Process>,
     viewer_origin: Option<String>,
@@ -54,12 +55,15 @@ impl Files {
         let grants: Arc<Mutex<HashMap<String, (PathBuf, Instant)>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let stop = Arc::new(AtomicBool::new(false));
+        let browser_origin = Arc::new(Mutex::new(None::<String>));
+        let allowed_origin = browser_origin.clone();
         let serving = grants.clone();
         let stopping = stop.clone();
         std::thread::spawn(move || {
             while !stopping.load(Ordering::Relaxed) {
                 if let Ok(Some(request)) = server.recv_timeout(Duration::from_millis(200)) {
-                    let response = serve_file(&request, &serving);
+                    let origin = allowed_origin.lock().ok().and_then(|v| v.clone());
+                    let response = serve_file(&request, &serving, origin.as_deref());
                     let _ = request.respond(response);
                 }
             }
@@ -76,6 +80,7 @@ impl Files {
             capability_file,
             grants,
             origin: format!("http://{address}"),
+            browser_origin,
             stop,
             viewer: None,
             viewer_origin: None,
@@ -309,15 +314,10 @@ impl Files {
         self.viewer_origin = Some(origin);
         Ok(())
     }
-    pub fn ensure_viewer(&mut self) -> Result<()> {
-        self.start_viewer()
+    pub fn set_browser_origin(&mut self, origin: Option<String>) {
+        *self.browser_origin.lock().unwrap() = origin;
     }
-    pub fn viewer_url(&self) -> Option<&str> {
-        self.viewer_origin.as_deref()
-    }
-    pub fn viewer_key(&self) -> &str {
-        &self.viewer_key
-    }
+    #[cfg(test)]
     pub fn capability_path(&self) -> &Path {
         &self.capability_file
     }
@@ -409,6 +409,7 @@ fn extension(path: &Path) -> String {
 fn serve_file(
     request: &tiny_http::Request,
     grants: &Arc<Mutex<HashMap<String, (PathBuf, Instant)>>>,
+    browser_origin: Option<&str>,
 ) -> tiny_http::Response<Box<dyn Read + Send>> {
     fn failure(code: u16) -> tiny_http::Response<Box<dyn Read + Send>> {
         tiny_http::Response::from_string("File unavailable")
@@ -532,7 +533,17 @@ fn serve_file(
     for (name, value) in [
         ("Content-Type", mime),
         ("Cache-Control", "no-store"),
-        ("Access-Control-Allow-Origin", "http://dba.localhost"),
+        (
+            "Access-Control-Allow-Origin",
+            browser_origin
+                .filter(|origin| {
+                    request
+                        .headers()
+                        .iter()
+                        .any(|h| h.field.equiv("Origin") && h.value.as_str() == *origin)
+                })
+                .unwrap_or("http://dba.localhost"),
+        ),
         ("Accept-Ranges", "bytes"),
         ("X-Content-Type-Options", "nosniff"),
     ] {
@@ -741,10 +752,10 @@ fn docx_text(path: &Path) -> Result<String> {
             quick_xml::events::Event::Text(event) if in_text => {
                 let value = event
                     .decode()
-                    .map_err(|_| crypto::error("Invalid document text"))?;
+                    .map_err(|_| crypto::error("文档文本无效。"))?;
                 text.push_str(
                     &quick_xml::escape::unescape(&value)
-                        .map_err(|_| crypto::error("Invalid document text"))?,
+                        .map_err(|_| crypto::error("文档文本无效。"))?,
                 );
             }
             quick_xml::events::Event::DocType(_) => {
@@ -998,7 +1009,7 @@ pub fn request(
             let rules = rules();
             for raw in paths {
                 let dir = state.files.resolve(
-                    raw.as_str().ok_or_else(|| crypto::error("Invalid path"))?,
+                    raw.as_str().ok_or_else(|| crypto::error("路径无效。"))?,
                     true,
                 )?;
                 walk(
@@ -1021,7 +1032,7 @@ pub fn request(
             state.files.require("scan")?;
             let items = body["items"]
                 .as_array()
-                .ok_or_else(|| crypto::error("Invalid import items"))?;
+                .ok_or_else(|| crypto::error("导入条目无效。"))?;
             let rules = rules();
             let mut known = existing_paths(conn)?;
             let mut counts = json!({"resource":0,"article":0,"script":0,"skipped":0});
@@ -1058,7 +1069,7 @@ pub fn request(
                         // Directory import indexes the source file without copying its contents.
                         conn.execute("INSERT INTO scripts(title,description,db_type,content,file_path) VALUES(?1,'扫描入库',?2,'',?3)",params![name,db,path])?;
                     }
-                    _ => return Err(crypto::error("Invalid import kind")),
+                    _ => return Err(crypto::error("导入类型无效。")),
                 }
                 counts[kind] = json!(counts[kind].as_u64().unwrap() + 1);
             }
@@ -1071,7 +1082,7 @@ pub fn request(
             }
             let id = parts[2]
                 .parse::<i64>()
-                .map_err(|_| crypto::error("Invalid record id"))?;
+                .map_err(|_| crypto::error("记录标识无效。"))?;
             let record = query_rows(
                 conn,
                 &format!("SELECT file_path FROM {} WHERE id=?1", parts[1]),
@@ -1118,6 +1129,6 @@ pub fn request(
                 )
             }
         }
-        _ => Err(CommandError::new(404, "Unknown local endpoint")),
+        _ => Err(CommandError::new(404, "不支持此本机操作。")),
     }
 }

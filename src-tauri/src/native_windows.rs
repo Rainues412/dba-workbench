@@ -61,7 +61,7 @@ fn sha256(bytes: &[u8]) -> Vec<u8> {
 }
 pub fn save_credential(db: &Path, user: i64, envelope: &str, key: &[u8]) -> Result<()> {
     if key.len() != 32 {
-        return Err(crypto::error("Invalid key"));
+        return Err(crypto::error("密钥无效。"));
     }
     let mut data = Zeroizing::new(sha256(envelope.as_bytes()));
     data.extend_from_slice(key);

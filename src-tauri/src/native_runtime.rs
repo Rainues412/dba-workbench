@@ -1,3 +1,4 @@
+use crate::desktop_db::Caller;
 use crate::{
     desktop_db::{self, CommandError, Result, Workspace},
     native_crypto as crypto,
@@ -10,7 +11,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tauri::{State, WebviewWindow};
+use tauri::State;
 use zeroize::Zeroizing;
 
 pub struct Grant {
@@ -150,7 +151,7 @@ impl RuntimeData {
         let grant = self
             .grants
             .get(&user)
-            .ok_or_else(|| CommandError::new(403, "Vault unlock required"))?;
+            .ok_or_else(CommandError::vault_locked)?;
         let envelope: Option<String> = conn
             .query_row(
                 "SELECT wrapped_dek FROM vault_profiles WHERE user_id=?1",
@@ -162,7 +163,7 @@ impl RuntimeData {
             || !crypto::equal(&crypto::digest(token), &grant.token_hash)
             || envelope.as_deref() != Some(&grant.envelope)
         {
-            return Err(CommandError::new(403, "Vault unlock required"));
+            return Err(CommandError::vault_locked());
         }
         Ok(grant)
     }
@@ -181,7 +182,7 @@ pub fn create_session(path: &Path) -> Result<String> {
         user
     } else {
         if tx.query_row("SELECT COUNT(*) FROM users", [], |r| r.get::<_, i64>(0))? != 0 {
-            return Err(CommandError::new(403, "No active local profile"));
+            return Err(CommandError::new(403, "没有可用的本机账户。"));
         }
         tx.execute(
             "INSERT INTO users(username,password_hash) VALUES(?1,'!')",
@@ -212,7 +213,7 @@ pub fn create_session(path: &Path) -> Result<String> {
 
 #[tauri::command]
 pub async fn native_request(
-    window: WebviewWindow,
+    window: Caller,
     workspace: State<'_, Workspace>,
     runtime: State<'_, NativeRuntime>,
     path: String,
@@ -223,19 +224,41 @@ pub async fn native_request(
     vault_token: String,
 ) -> Result<Value> {
     if workspace.native_session.is_none() {
-        return Err(CommandError::new(404, "Native runtime is not active"));
+        return Err(CommandError::new(404, "本机服务未启动。"));
     }
     if path.len() > 8192 || !path.starts_with("/api/") {
-        return Err(crypto::error("Invalid local API path"));
+        return Err(crypto::error("本机请求路径无效。"));
     }
     let url = tauri::Url::parse(&format!("http://native.local{path}"))
-        .map_err(|_| crypto::error("Invalid local API path"))?;
+        .map_err(|_| crypto::error("本机请求路径无效。"))?;
     let data = body.unwrap_or(Value::Null);
     if method == "POST" && url.path() == "/api/notifications/bind-test" {
-        let prepared=desktop_db::write_user(window.clone(),&workspace,csrf_token.clone(),"notification-bind-lookup","notification",None,move |conn,_|crate::notifications::prepare_binding(conn,&data,revision)).await?;
+        let prepared = desktop_db::write_user(
+            window.clone(),
+            &workspace,
+            csrf_token.clone(),
+            "notification-bind-lookup",
+            "notification",
+            None,
+            move |conn, _| crate::notifications::prepare_binding(conn, &data, revision),
+        )
+        .await?;
         // Resolve over the network after releasing both the DB transaction and runtime mutex.
-        let resolved=tauri::async_runtime::spawn_blocking(move ||crate::notifications::resolve_binding(prepared)).await.map_err(|_|CommandError::storage())??;
-        return desktop_db::write_user(window,&workspace,csrf_token,"notification-bind-test","notification",None,move |conn,_|crate::notifications::enqueue_binding(conn,resolved)).await;
+        let resolved = tauri::async_runtime::spawn_blocking(move || {
+            crate::notifications::resolve_binding(prepared)
+        })
+        .await
+        .map_err(|_| CommandError::storage())??;
+        return desktop_db::write_user(
+            window,
+            &workspace,
+            csrf_token,
+            "notification-bind-test",
+            "notification",
+            None,
+            move |conn, _| crate::notifications::enqueue_binding(conn, resolved),
+        )
+        .await;
     }
     // Queue for runtime access before opening a database transaction. Waiting for
     // a service startup must never leave another request holding SQLite's writer.
@@ -336,7 +359,7 @@ fn profile(
                 for value in list {
                     let value = value
                         .as_str()
-                        .ok_or_else(|| crypto::error("Invalid specialty"))?
+                        .ok_or_else(|| crypto::error("专业方向无效。"))?
                         .trim();
                     if value.chars().count() > 30 {
                         return Err(crypto::error("专长最多 30 个字符。"));
@@ -366,23 +389,23 @@ fn profile(
             }
             let bytes = STANDARD
                 .decode(bytes)
-                .map_err(|_| crypto::error("Invalid image"))?;
+                .map_err(|_| crypto::error("图片无效。"))?;
             if bytes.len() > 5 * 1024 * 1024 {
                 return Err(crypto::error("头像图片不能超过 5 MB。"));
             }
             let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
                 .with_guessed_format()
-                .map_err(|_| crypto::error("Invalid image"))?;
+                .map_err(|_| crypto::error("图片无效。"))?;
             let (width, height) = reader
                 .into_dimensions()
-                .map_err(|_| crypto::error("Invalid image"))?;
+                .map_err(|_| crypto::error("图片无效。"))?;
             if u64::from(width) * u64::from(height) > 20_000_000 {
                 return Err(crypto::error("头像图片不能超过 2000 万像素。"));
             }
             use image::ImageDecoder;
             let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
                 .with_guessed_format()
-                .map_err(|_| crypto::error("Invalid image"))?;
+                .map_err(|_| crypto::error("图片无效。"))?;
             let expected = match header {
                 "data:image/png;base64" => image::ImageFormat::Png,
                 "data:image/jpeg;base64" => image::ImageFormat::Jpeg,
@@ -393,10 +416,10 @@ fn profile(
             }
             let mut decoder = reader
                 .into_decoder()
-                .map_err(|_| crypto::error("Invalid image"))?;
+                .map_err(|_| crypto::error("图片无效。"))?;
             let orientation = decoder
                 .orientation()
-                .map_err(|_| crypto::error("Invalid image"))?;
+                .map_err(|_| crypto::error("图片无效。"))?;
             let mut image = image::DynamicImage::from_decoder(decoder)
                 .map_err(|_| crypto::error("无法读取这张图片。"))?;
             image.apply_orientation(orientation);
@@ -409,11 +432,12 @@ fn profile(
         } else {
             None
         };
-        let revision = revision.ok_or_else(|| CommandError::new(428, "If-Match is required"))?;
+        let revision =
+            revision.ok_or_else(|| CommandError::new(428, "缺少记录版本，请刷新后重试。"))?;
         desktop_db::expected_revision(revision)?;
         if conn.execute("UPDATE users SET display_name=?1,avatar_png=?2,profile_revision=profile_revision+1,work_role=COALESCE(?3,work_role),specialties=COALESCE(?4,specialties),bio=COALESCE(?5,bio) WHERE id=?6 AND profile_revision=?7 AND is_active=1",params![name,avatar,role,specialties,bio,user,revision])?!=1{return Err(CommandError::new(409,"个人资料已更新，请重新读取。"));}
     } else if method != "GET" {
-        return Err(CommandError::new(405, "Method not allowed"));
+        return Err(CommandError::new(405, "不支持此操作。"));
     }
     conn.query_row("SELECT display_name,avatar_png,profile_revision,work_role,specialties,bio FROM users WHERE id=?1 AND is_active=1",[user],|row|{
         let avatar:Option<Vec<u8>>=row.get(1)?;let specialties:String=row.get(4)?;

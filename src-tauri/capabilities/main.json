@@ -42,8 +42,6 @@
     "allow-desktop-painted",
     "allow-account-status",
     "allow-vault-profile",
-    "allow-native-request",
-    "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "allow-native-request"
   ]
 }

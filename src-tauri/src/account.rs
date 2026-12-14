@@ -1,18 +1,16 @@
 use std::time::Duration;
 
+use crate::desktop_db::Caller;
 use hmac::{Hmac, KeyInit, Mac};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tauri::{State, WebviewWindow};
+use tauri::State;
 
 use crate::desktop_db::{self, query_rows, CommandError, Result, Workspace};
 
 #[tauri::command]
-pub async fn account_status(
-    window: WebviewWindow,
-    workspace: State<'_, Workspace>,
-) -> Result<Value> {
+pub async fn account_status(window: Caller, workspace: State<'_, Workspace>) -> Result<Value> {
     let Some(token) = desktop_db::session_token(&window, &workspace)? else {
         return Ok(json!({"authenticated": false, "setup_required": false}));
     };
@@ -56,18 +54,18 @@ pub async fn account_status(
 }
 
 #[tauri::command]
-pub async fn vault_profile(
-    window: WebviewWindow,
-    workspace: State<'_, Workspace>,
-) -> Result<Value> {
-    desktop_db::read_user(window, &workspace, false, |conn, user_id| {
-        let profile = query_rows(conn,
-            "SELECT envelope_version, kdf_name, kdf_salt, kdf_memory_kib, kdf_iterations, kdf_parallelism,
-                wrapped_dek, wrapped_dek_nonce, recovery_wrapped_dek, recovery_key_id,
-                recovery_confirmed_at, created_at, updated_at FROM vault_profiles WHERE user_id = ?1",
-            [user_id])?.pop();
-        let questions_set = conn.query_row("SELECT EXISTS(SELECT 1 FROM vault_recovery_questions WHERE user_id = ?1)",
-            [user_id], |row| row.get::<_, bool>(0))?;
-        Ok(json!({ "initialized": profile.is_some(), "profile": profile, "questions_set": questions_set }))
-    }).await
+pub async fn vault_profile(window: Caller, workspace: State<'_, Workspace>) -> Result<Value> {
+    desktop_db::read_user(window, &workspace, false, profile_status).await
+}
+
+pub fn profile_status(conn: &Connection, user_id: i64) -> Result<Value> {
+    let profile = crate::native_backups::optional_profile(conn, user_id)?;
+    let questions_set = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM vault_recovery_questions WHERE user_id = ?1)",
+        [user_id],
+        |row| row.get::<_, bool>(0),
+    )?;
+    Ok(
+        json!({ "initialized": profile.is_some(), "profile": profile, "questions_set": questions_set }),
+    )
 }

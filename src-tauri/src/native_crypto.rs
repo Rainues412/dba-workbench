@@ -27,7 +27,7 @@ pub fn encoded(bytes: &[u8]) -> String {
 pub fn decoded(value: &str) -> Result<Vec<u8>> {
     URL_SAFE_NO_PAD
         .decode(value.trim_end_matches('='))
-        .map_err(|_| error("Invalid base64 envelope"))
+        .map_err(|_| error("密文编码无效。"))
 }
 pub fn digest(bytes: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -99,7 +99,7 @@ pub fn recover(root: &Path, envelope: &str) -> Result<Zeroizing<Vec<u8>>> {
         )
         .map_err(|_| CommandError::new(409, "恢复密钥与当前保险箱不匹配。"))?;
     if value.len() != 32 {
-        return Err(error("Invalid data key"));
+        return Err(error("数据密钥无效。"));
     }
     Ok(Zeroizing::new(value))
 }
@@ -111,26 +111,26 @@ pub fn decrypt_profile(profile: &Value, key: &[u8], user: i64) -> Result<Zeroizi
         format!("dba-vault:profile:{user}:v1").as_bytes(),
     )?;
     if value.len() != 32 {
-        return Err(error("Invalid data key"));
+        return Err(error("数据密钥无效。"));
     }
     Ok(value)
 }
 pub fn decrypt(key: &[u8], nonce: &[u8], bytes: &[u8], aad: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     if nonce.len() != 12 {
-        return Err(error("Invalid nonce"));
+        return Err(error("加密随机数无效。"));
     }
     Aes256Gcm::new_from_slice(key)
-        .map_err(|_| error("Invalid encryption key"))?
+        .map_err(|_| error("加密密钥无效。"))?
         .decrypt(Nonce::from_slice(nonce), Payload { msg: bytes, aad })
         .map(Zeroizing::new)
         .map_err(|_| CommandError::new(401, "保险箱主密码不正确或密钥信封已损坏。"))
 }
 pub fn encrypt(key: &[u8], nonce: &[u8], bytes: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
     if nonce.len() != 12 {
-        return Err(error("Invalid nonce"));
+        return Err(error("加密随机数无效。"));
     }
     Aes256Gcm::new_from_slice(key)
-        .map_err(|_| error("Invalid encryption key"))?
+        .map_err(|_| error("加密密钥无效。"))?
         .encrypt(Nonce::from_slice(nonce), Payload { msg: bytes, aad })
         .map_err(|_| CommandError::storage())
 }
@@ -142,10 +142,10 @@ pub fn derive(password: &str, profile: &Value) -> Result<Zeroizing<Vec<u8>>> {
         || !(3..=20).contains(&iterations)
         || !(1..=4).contains(&parallel)
     {
-        return Err(error("Invalid Argon2id parameters"));
+        return Err(error("主密码派生参数无效。"));
     }
     let params = Params::new(memory as u32, iterations as u32, parallel as u32, Some(32))
-        .map_err(|_| error("Invalid Argon2id parameters"))?;
+        .map_err(|_| error("主密码派生参数无效。"))?;
     let mut key = Zeroizing::new(vec![0; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(
@@ -153,7 +153,7 @@ pub fn derive(password: &str, profile: &Value) -> Result<Zeroizing<Vec<u8>>> {
             &decoded(text(profile, "kdf_salt")?)?,
             &mut key,
         )
-        .map_err(|_| error("Invalid KDF salt"))?;
+        .map_err(|_| error("主密码派生参数无效。"))?;
     Ok(key)
 }
 pub fn rewrap(profile: &Value, dek: &[u8], password: &str, user: i64) -> Result<Value> {

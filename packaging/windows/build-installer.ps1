@@ -3,7 +3,6 @@ param(
     [string]$OutputDirectory,
     [Parameter(Mandatory=$true)][ValidatePattern('^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')][string]$Version,
     [switch]$SkipTests,
-    [switch]$SkipBrowserComponent,
     [string]$ViewerDirectory
 )
 $ErrorActionPreference='Stop'
@@ -56,7 +55,7 @@ if($ViewerDirectory){
 }else{
     & (Join-Path $PSScriptRoot 'build-file-viewer.ps1') -SourceDirectory (Join-Path $repoRoot 'vendor\kkFileView') -Destination $viewerDestination -CacheDirectory $toolsRoot
 }
-# Main distribution contains no Python runtime, optional HTTP service code or database.
+# Main distribution contains no Python runtime, standalone Python service or database.
 $javac=Get-ChildItem -LiteralPath (Join-Path $toolsRoot 'file-viewer-toolchains') -Filter javac.exe -File -Recurse | Select-Object -First 1
 if(-not $javac){throw '缺少预览引擎隔离补丁所需的 JDK，请先构建文件预览引擎。'}
 & $python (Join-Path $PSScriptRoot 'trim-viewer-platforms.py') (Join-Path $viewerDestination 'kkFileView.jar') --javac $javac.FullName --work-dir (Join-Path $buildRoot 'viewer-patch')
@@ -70,7 +69,6 @@ if(-not(Test-Path -LiteralPath $bootstrap)){
 }
 $signature=Get-AuthenticodeSignature -LiteralPath $bootstrap
 if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation'){throw 'WebView2 引导程序签名无效。'}
-if(-not $SkipBrowserComponent){& (Join-Path $PSScriptRoot 'build-browser-component.ps1') -OutputDirectory $outputRoot -Version $Version -Python $python}
 if (-not (Test-Path $iscc)) {
     $innoInstaller=Join-Path $toolsRoot 'innosetup-7.1.0-x64.exe'
     $innoUrl='https://github.com/jrsoftware/issrc/releases/download/is-7_1_0/innosetup-7.1.0-x64.exe'

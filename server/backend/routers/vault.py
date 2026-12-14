@@ -1,4 +1,5 @@
 """Ciphertext-only vault API with one-time legacy migration support."""
+
 from __future__ import annotations
 
 import hashlib
@@ -6,7 +7,6 @@ import base64
 import os
 import secrets
 import sqlite3
-import string
 import threading
 import time
 from datetime import datetime, timezone
@@ -59,7 +59,9 @@ _auto_unlock_lock = threading.Lock()
 _auto_unlock_blocked: set[tuple[str, int]] = set()
 
 Answer = Annotated[str, Field(min_length=1, max_length=256)]
-MasterPassword = Annotated[str, Field(min_length=MIN_VAULT_MASTER_PASSWORD_LENGTH, max_length=MAX_VAULT_MASTER_PASSWORD_LENGTH)]
+MasterPassword = Annotated[
+    str, Field(min_length=MIN_VAULT_MASTER_PASSWORD_LENGTH, max_length=MAX_VAULT_MASTER_PASSWORD_LENGTH)
+]
 
 
 class RecoveryQuestion(BaseModel):
@@ -158,7 +160,7 @@ def _captcha_image(code: str) -> str:
         '<rect width="164" height="52" rx="8" fill="#edf3ff"/>'
         '<path d="M8 17L156 35M12 40L151 12M4 29L159 24" stroke="#9db7ff" stroke-width="1"/>'
         '<g fill="#2454c6" font-family="Consolas,monospace" font-size="25" font-weight="700">'
-        f'{letters}</g></svg>'
+        f"{letters}</g></svg>"
     )
     return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode("ascii")
 
@@ -226,10 +228,17 @@ def _insert_profile(conn, user_id: int, data: VaultProfileCreate, questions) -> 
             recovery_wrapped_dek, recovery_key_id)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
-            user_id, data.envelope_version, data.kdf_name, data.kdf_salt,
-            data.kdf_memory_kib, data.kdf_iterations, data.kdf_parallelism,
-            data.wrapped_dek, data.wrapped_dek_nonce,
-            data.recovery_wrapped_dek, data.recovery_key_id,
+            user_id,
+            data.envelope_version,
+            data.kdf_name,
+            data.kdf_salt,
+            data.kdf_memory_kib,
+            data.kdf_iterations,
+            data.kdf_parallelism,
+            data.wrapped_dek,
+            data.wrapped_dek_nonce,
+            data.recovery_wrapped_dek,
+            data.recovery_key_id,
         ),
     )
     _insert_questions(conn, user_id, questions)
@@ -272,7 +281,8 @@ def _unb64(value: str) -> bytes:
 
 def _decrypt_profile(profile, key: bytes, user_id: int) -> bytes:
     dek = AESGCM(key).decrypt(
-        _unb64(profile["wrapped_dek_nonce"]), _unb64(profile["wrapped_dek"]),
+        _unb64(profile["wrapped_dek_nonce"]),
+        _unb64(profile["wrapped_dek"]),
         f"dba-vault:profile:{user_id}:v1".encode(),
     )
     if len(dek) != 32:
@@ -413,9 +423,11 @@ def auto_unlock(request: Request, response: Response):
 def diagnostics(request: Request):
     with get_db_ctx() as conn:
         count = conn.execute("SELECT COUNT(*) FROM vault_items WHERE user_id = ?", (_user(request),)).fetchone()[0]
-    import os
-    return {"database_path": str(Path(database.DB_PATH).resolve()), "credential_count": count,
-            "recovery_executable": os.environ.get("DBA_BROWSER_COMPONENT_NATIVE_HOST")}
+    return {
+        "database_path": str(Path(database.DB_PATH).resolve()),
+        "credential_count": count,
+        "recovery_executable": None,
+    }
 
 
 @router.get("/recovery-public-key")
@@ -510,7 +522,9 @@ def verify_recovery_answers(data: RecoveryAnswers, request: Request):
 def _replace_master_password(request: Request, profile, dek: bytes, password: str):
     user_id = _user(request)
     wrapped = wrap_dek_for_master_password(
-        dek, password, user_id,
+        dek,
+        password,
+        user_id,
         memory_kib=int(profile["kdf_memory_kib"]),
         iterations=int(profile["kdf_iterations"]),
         parallelism=int(profile["kdf_parallelism"]),
@@ -519,7 +533,13 @@ def _replace_master_password(request: Request, profile, dek: bytes, password: st
         updated = conn.execute(
             """UPDATE vault_profiles SET kdf_salt = ?, wrapped_dek = ?, wrapped_dek_nonce = ?,
                  updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND wrapped_dek = ?""",
-            (wrapped["kdf_salt"], wrapped["wrapped_dek"], wrapped["wrapped_dek_nonce"], user_id, profile["wrapped_dek"]),
+            (
+                wrapped["kdf_salt"],
+                wrapped["wrapped_dek"],
+                wrapped["wrapped_dek_nonce"],
+                user_id,
+                profile["wrapped_dek"],
+            ),
         )
         if updated.rowcount != 1:
             raise HTTPException(409, "保险箱已更新，请重新操作。")
@@ -568,9 +588,13 @@ def change_master_password(data: DesktopPasswordChange, request: Request):
         raise HTTPException(404, "请先创建保险箱。")
     try:
         key = hash_secret_raw(
-            data.current_master_password.encode(), _unb64(profile["kdf_salt"]),
-            time_cost=int(profile["kdf_iterations"]), memory_cost=int(profile["kdf_memory_kib"]),
-            parallelism=int(profile["kdf_parallelism"]), hash_len=32, type=Type.ID,
+            data.current_master_password.encode(),
+            _unb64(profile["kdf_salt"]),
+            time_cost=int(profile["kdf_iterations"]),
+            memory_cost=int(profile["kdf_memory_kib"]),
+            parallelism=int(profile["kdf_parallelism"]),
+            hash_len=32,
+            type=Type.ID,
         )
         dek = _decrypt_profile(profile, key, user_id)
     except (InvalidTag, ValueError) as exc:
@@ -650,9 +674,12 @@ def recover_profile(data: VaultProfileRecover, request: Request):
                    updated_at = CURRENT_TIMESTAMP
                WHERE user_id = ?""",
             (
-                wrapped["kdf_salt"], wrapped["kdf_memory_kib"],
-                wrapped["kdf_iterations"], wrapped["kdf_parallelism"],
-                wrapped["wrapped_dek"], wrapped["wrapped_dek_nonce"],
+                wrapped["kdf_salt"],
+                wrapped["kdf_memory_kib"],
+                wrapped["kdf_iterations"],
+                wrapped["kdf_parallelism"],
+                wrapped["wrapped_dek"],
+                wrapped["wrapped_dek_nonce"],
                 user_id,
             ),
         )
@@ -671,20 +698,6 @@ def recover_profile(data: VaultProfileRecover, request: Request):
     return dict(row)
 
 
-@router.post("/recovery/confirm")
-def confirm_recovery(request: Request, _: dict = Depends(require_vault_access)):
-    with get_db_ctx() as conn:
-        cursor = conn.execute(
-            """UPDATE vault_profiles SET recovery_confirmed_at = CURRENT_TIMESTAMP,
-                   updated_at = CURRENT_TIMESTAMP WHERE user_id = ?""",
-            (_user(request),),
-        )
-        if cursor.rowcount != 1:
-            raise HTTPException(404, "Vault is not initialized")
-        conn.commit()
-    return {"confirmed": True}
-
-
 @router.get("/items")
 def list_items(request: Request, page: int = 1, page_size: int = 100):
     if desktop_login_enabled():
@@ -692,9 +705,7 @@ def list_items(request: Request, page: int = 1, page_size: int = 100):
     offset, page_size = validate_page(page, page_size)
     user_id = _user(request)
     with get_db_ctx() as conn:
-        total = conn.execute(
-            "SELECT COUNT(*) FROM vault_items WHERE user_id = ?", (user_id,)
-        ).fetchone()[0]
+        total = conn.execute("SELECT COUNT(*) FROM vault_items WHERE user_id = ?", (user_id,)).fetchone()[0]
         rows = conn.execute(
             """SELECT id, item_key, envelope_version, ciphertext, nonce, aad,
                       revision, created_at, updated_at
@@ -725,9 +736,7 @@ def create_item(
             conn.commit()
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "Vault item key or nonce already exists") from exc
-        row = conn.execute(
-            "SELECT * FROM vault_items WHERE id = ?", (cursor.lastrowid,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM vault_items WHERE id = ?", (cursor.lastrowid,)).fetchone()
     return dict(row)
 
 
@@ -750,8 +759,13 @@ def update_item(
                        revision = revision + 1, updated_at = CURRENT_TIMESTAMP
                    WHERE id = ? AND user_id = ? AND item_key = ? AND revision = ?""",
                 (
-                    data.ciphertext, data.nonce, data.aad, item_id, user_id,
-                    data.item_key, data.revision,
+                    data.ciphertext,
+                    data.nonce,
+                    data.aad,
+                    item_id,
+                    user_id,
+                    data.item_key,
+                    data.revision,
                 ),
             )
             if cursor.rowcount != 1:
@@ -825,7 +839,9 @@ def open_backup_directory(request: Request, kind: Literal["backup", "key"] = "ba
 
 
 @router.post("/backups/pick-file", dependencies=[Depends(_desktop_only)])
-def pick_backup_file(kind: Literal["backup", "key"], request: Request, response: Response, _: dict = Depends(require_vault_access)):
+def pick_backup_file(
+    kind: Literal["backup", "key"], request: Request, response: Response, _: dict = Depends(require_vault_access)
+):
     recovery_key = kind == "key"
     user_id = _user(request)
     start = vault_backups.portable_key_directory(user_id) if recovery_key else vault_backups.backup_root()
@@ -846,7 +862,9 @@ def pick_backup_file(kind: Literal["backup", "key"], request: Request, response:
     try:
         text = vault_backups.read_selected_file(path, recovery_key=recovery_key)
     except (OSError, ValueError) as exc:
-        raise HTTPException(422, "请选择有效的备份恢复密钥文件。" if recovery_key else "请选择工作台生成的备份文件。") from exc
+        raise HTTPException(
+            422, "请选择有效的备份恢复密钥文件。" if recovery_key else "请选择工作台生成的备份文件。"
+        ) from exc
     return {"name": path.name, "path": str(path), "text": text}
 
 
@@ -930,9 +948,13 @@ def get_backup_settings(request: Request):
     with get_db_ctx() as conn:
         profile = _profile_row(conn, user_id)
         key = profile and vault_backups.backup_key(conn, user_id, profile["recovery_wrapped_dek"])
-        return {**vault_backups.settings(conn, user_id), "portable_ready": bool(key),
-                "key_exported": bool(key and key["exported"]), "directory": str(vault_backups.backup_root()),
-                "key_directory": str(vault_backups.portable_key_directory(user_id))}
+        return {
+            **vault_backups.settings(conn, user_id),
+            "portable_ready": bool(key),
+            "key_exported": bool(key and key["exported"]),
+            "directory": str(vault_backups.backup_root()),
+            "key_directory": str(vault_backups.portable_key_directory(user_id)),
+        }
 
 
 @router.put("/backup-settings")
@@ -963,8 +985,13 @@ def verify_backup_master(data: VaultUnlock, request: Request, _: dict = Depends(
 
 
 @router.post("/backup/key")
-def read_backup_key(data: VaultUnlock, request: Request, response: Response, export: bool = False,
-                    _: dict = Depends(require_vault_access)):
+def read_backup_key(
+    data: VaultUnlock,
+    request: Request,
+    response: Response,
+    export: bool = False,
+    _: dict = Depends(require_vault_access),
+):
     user_id = _user(request)
     profile, _, _ = _verify_vault_master(data, request)
     response.headers["Cache-Control"] = "no-store"
@@ -977,16 +1004,21 @@ def read_backup_key(data: VaultUnlock, request: Request, response: Response, exp
         except (OSError, ValueError) as exc:
             raise HTTPException(404, "无法读取本机备份恢复密钥，请通过「导入」选择密钥文件。") from exc
         if export:
-            conn.execute("UPDATE vault_backup_keys SET exported=1 WHERE user_id=? AND recipient=?", (user_id, key["recipient"]))
+            conn.execute(
+                "UPDATE vault_backup_keys SET exported=1 WHERE user_id=? AND recipient=?", (user_id, key["recipient"])
+            )
             conn.commit()
     return {"identity": identity}
 
 
 def run_scheduled_backups() -> None:
     with get_db_ctx() as conn:
-        user_ids = [row[0] for row in conn.execute(
-            "SELECT p.user_id FROM vault_profiles p JOIN users u ON u.id=p.user_id WHERE u.is_active=1"
-        )]
+        user_ids = [
+            row[0]
+            for row in conn.execute(
+                "SELECT p.user_id FROM vault_profiles p JOIN users u ON u.id=p.user_id WHERE u.is_active=1"
+            )
+        ]
     for user_id in user_ids:
         _run_scheduled_backup(user_id)
 
@@ -1009,12 +1041,24 @@ def _run_scheduled_backup(user_id: int, *, only_if_empty: bool = False) -> str |
             entries = vault_backups.entries(conn, user_id)
             if only_if_empty and entries:
                 return None
-            last = next((entry["created_at"] for entry in entries
-                         if entry["kind"] == "auto" and entry["filename"].lower().endswith(".age")), None)
-            if last and (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds() < policy["interval_hours"] * 3600:
+            last = next(
+                (
+                    entry["created_at"]
+                    for entry in entries
+                    if entry["kind"] == "auto" and entry["filename"].lower().endswith(".age")
+                ),
+                None,
+            )
+            if (
+                last
+                and (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds()
+                < policy["interval_hours"] * 3600
+            ):
                 return None
             snapshot = _backup_document(conn, user_id)
-            filename = vault_backups.save(user_id, vault_backups.encrypted_snapshot(user_id, snapshot["items"], key), conn=conn, kind="auto")
+            filename = vault_backups.save(
+                user_id, vault_backups.encrypted_snapshot(user_id, snapshot["items"], key), conn=conn, kind="auto"
+            )
             conn.commit()
             vault_backups.prune(policy["retention"], entries)
             return filename
@@ -1028,7 +1072,9 @@ def restore_encrypted_backup(data: BackupRestore, request: Request):
     user_id = _user(request)
     if any(item.envelope_version != 1 or item.aad != _expected_aad(user_id, item.item_key) for item in data.items):
         raise HTTPException(422, "备份条目格式无效。")
-    if len({item.item_key for item in data.items}) != len(data.items) or len({item.nonce for item in data.items}) != len(data.items):
+    if len({item.item_key for item in data.items}) != len(data.items) or len(
+        {item.nonce for item in data.items}
+    ) != len(data.items):
         raise HTTPException(422, "备份中有重复条目或重复密文 nonce。")
 
     require_vault_access(request)
@@ -1065,7 +1111,10 @@ def restore_encrypted_backup(data: BackupRestore, request: Request):
             conn.executemany(
                 """INSERT INTO vault_items (user_id, item_key, envelope_version, ciphertext, nonce, aad)
                    VALUES (?, ?, ?, ?, ?, ?)""",
-                [(user_id, item.item_key, item.envelope_version, item.ciphertext, item.nonce, item.aad) for item in data.items],
+                [
+                    (user_id, item.item_key, item.envelope_version, item.ciphertext, item.nonce, item.aad)
+                    for item in data.items
+                ],
             )
             conn.execute(
                 "INSERT INTO vault_backup_checks(user_id, digest, item_count) VALUES (?, ?, ?)",
@@ -1085,6 +1134,7 @@ def restore_encrypted_backup(data: BackupRestore, request: Request):
         _set_auto_unlock_blocked(user_id, True)
         revoke_access(request)
     return {"restored": True, "item_count": len(data.items), "safety_backup": safety}
+
 
 def _legacy_key_path() -> Path:
     return Path(database.DB_PATH).resolve().parent / ".workspace_secret"
@@ -1114,10 +1164,13 @@ def legacy_export(request: Request, _: dict = Depends(require_vault_access)):
     return {
         "items": [
             {
-                "legacy_id": row["id"], "site": row["site_name"],
-                "url": row["site_url"], "username": row["username"],
+                "legacy_id": row["id"],
+                "site": row["site_name"],
+                "url": row["site_url"],
+                "username": row["username"],
                 "password": _legacy_decrypt(row["password_enc"]) if row["password_enc"] else "",
-                "category": row["category"], "notes": row["notes"],
+                "category": row["category"],
+                "notes": row["notes"],
                 "favorite": bool(row["is_favorite"]),
             }
             for row in rows
