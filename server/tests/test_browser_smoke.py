@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 import re
 
@@ -30,6 +31,8 @@ def _login(page: Page, base_url: str) -> None:
 
 
 def _edge(playwright):
+    if executable := os.environ.get("DBA_TEST_BROWSER"):
+        return playwright.chromium.launch(executable_path=executable, headless=True)
     try:
         return playwright.chromium.launch(channel="msedge", headless=True)
     except PlaywrightError as error:
@@ -63,9 +66,14 @@ def test_profile_links_sidebar_and_dashboard_across_browser_and_desktop_sessions
             dialog = page.get_by_role("dialog", name="个人资料")
             name = dialog.get_by_label("显示名称")
             expect(name).to_be_focused()
-            assert dialog.locator(".profile-photo").bounding_box()["x"] < dialog.locator(".profile-details").bounding_box()["x"]
+            assert (
+                dialog.locator(".profile-photo").bounding_box()["x"]
+                < dialog.locator(".profile-details").bounding_box()["x"]
+            )
             overlay = page.locator(".profile-overlay")
-            assert page.locator(".profile-backdrop").evaluate("el => getComputedStyle(el).backdropFilter") == "blur(5px)"
+            assert (
+                page.locator(".profile-backdrop").evaluate("el => getComputedStyle(el).backdropFilter") == "blur(5px)"
+            )
             overlay.click(position={"x": 120, "y": 100})
             expect(dialog).to_have_count(0)
             expect(account).to_be_focused()
@@ -105,7 +113,10 @@ def test_profile_links_sidebar_and_dashboard_across_browser_and_desktop_sessions
             dialog = desktop.get_by_role("dialog", name="个人资料")
             expect(dialog).to_be_visible()
             assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
-            assert dialog.locator(".profile-photo").bounding_box()["y"] < dialog.locator(".profile-details").bounding_box()["y"]
+            assert (
+                dialog.locator(".profile-photo").bounding_box()["y"]
+                < dialog.locator(".profile-details").bounding_box()["y"]
+            )
             expect(dialog.get_by_label("工作角色")).to_have_value("Oracle DBA")
             expect(dialog.get_by_label("个人简介")).to_have_value("巡检与恢复验证")
             expect(dialog.get_by_role("button", name="移除擅长方向：Oracle 恢复")).to_be_visible()
@@ -171,7 +182,10 @@ def test_edge_setup_crud_and_vault_starts_locked(live_server: str) -> None:
             page.get_by_role("button", name="新增条目").click()
             editor = page.get_by_role("dialog")
             assert editor.get_by_role("checkbox", name="收藏此条目").count() == 1
-            assert editor.locator(".vault-switch-track").evaluate("element => getComputedStyle(element).borderRadius") == "999px"
+            assert (
+                editor.locator(".vault-switch-track").evaluate("element => getComputedStyle(element).borderRadius")
+                == "999px"
+            )
             editor.get_by_label("名称或备注").fill("test-service")
             editor.get_by_label("账号名").fill("test-user")
             editor.get_by_label("密码", exact=True).fill("test-only-vault-secret")
@@ -192,11 +206,19 @@ def test_edge_setup_crud_and_vault_starts_locked(live_server: str) -> None:
             # Synthetic credentials only: exercise real browser encryption,
             # persisted-envelope readback and duplicate-safe retries.
             writes = []
-            page.on("request", lambda request: writes.append(request.post_data or "")
-                    if request.method == "POST" and request.url.endswith("/api/vault/items") else None)
-            sample_csv = b'name,url,username,password\r\nCSV Example,https://csv.test,csv-user,test-only-csv-secret\r\nCSV Example,https://csv.test,csv-user,test-only-csv-secret\r\n'
+            page.on(
+                "request",
+                lambda request: (
+                    writes.append(request.post_data or "")
+                    if request.method == "POST" and request.url.endswith("/api/vault/items")
+                    else None
+                ),
+            )
+            sample_csv = b"name,url,username,password\r\nCSV Example,https://csv.test,csv-user,test-only-csv-secret\r\nCSV Example,https://csv.test,csv-user,test-only-csv-secret\r\n"
             page.get_by_role("button", name="导入 Edge 密码", exact=True).click()
-            page.get_by_label("CSV 文件", exact=True).set_input_files({"name": "sample.csv", "mimeType": "text/csv", "buffer": sample_csv})
+            page.get_by_label("CSV 文件", exact=True).set_input_files(
+                {"name": "sample.csv", "mimeType": "text/csv", "buffer": sample_csv}
+            )
             assert page.get_by_label("CSV 文件", exact=True).input_value().endswith("sample.csv")
             expect(page.locator(".import-counts")).to_contain_text("待处理 2 条")
             assert len(writes) == 0
@@ -210,7 +232,9 @@ def test_edge_setup_crud_and_vault_starts_locked(live_server: str) -> None:
             page.get_by_role("button", name="关闭 Edge 导入", exact=True).click()
             page.get_by_role("heading", name="CSV Example", exact=True).wait_for()
             page.get_by_role("button", name="导入 Edge 密码", exact=True).click()
-            page.get_by_label("CSV 文件", exact=True).set_input_files({"name": "sample.csv", "mimeType": "text/csv", "buffer": sample_csv})
+            page.get_by_label("CSV 文件", exact=True).set_input_files(
+                {"name": "sample.csv", "mimeType": "text/csv", "buffer": sample_csv}
+            )
             expect(page.locator(".import-counts")).to_contain_text("待处理 2 条")
             page.get_by_role("button", name="确认加密导入", exact=True).click()
             page.get_by_text("导入完成：新增 0 条，跳过重复 2 条", exact=False).wait_for()
@@ -219,7 +243,9 @@ def test_edge_setup_crud_and_vault_starts_locked(live_server: str) -> None:
 
             # Long imported labels must not widen grid tracks or push buttons
             # outside the card. All values below belong to the isolated test DB.
-            page.get_by_role("heading", name="CSV Example", exact=True).locator("xpath=ancestor::article").get_by_role("button", name="编辑", exact=True).click()
+            page.get_by_role("heading", name="CSV Example", exact=True).locator("xpath=ancestor::article").get_by_role(
+                "button", name="编辑", exact=True
+            ).click()
             dialog = page.get_by_role("dialog")
             long_site = "long-service-" + "x" * 180
             long_category = "category" * 35
@@ -235,9 +261,15 @@ def test_edge_setup_crud_and_vault_starts_locked(live_server: str) -> None:
             assert long_card.locator("dt").all_inner_texts() == ["网址", "账号名"]
             assert long_card.locator("dd").nth(0).inner_text().startswith("https://example.test/")
             assert long_card.locator("dd").nth(1).inner_text().endswith("@example.test")
-            assert long_card.locator(".vault-card-badges").bounding_box()["x"] > long_card.locator(".vault-select").bounding_box()["x"]
+            assert (
+                long_card.locator(".vault-card-badges").bounding_box()["x"]
+                > long_card.locator(".vault-select").bounding_box()["x"]
+            )
             category_groups = page.get_by_role("group", name="保险箱分类分组", exact=True)
-            assert category_groups.get_by_role("button", name="全部分类，2 条", exact=True).get_attribute("aria-pressed") == "true"
+            assert (
+                category_groups.get_by_role("button", name="全部分类，2 条", exact=True).get_attribute("aria-pressed")
+                == "true"
+            )
             long_category_button = category_groups.get_by_role("button", name=f"{long_category}，1 条", exact=True)
             assert long_category_button.get_attribute("title") == long_category
             long_category_button.click()
@@ -294,11 +326,11 @@ def test_edge_setup_crud_and_vault_starts_locked(live_server: str) -> None:
             assert select_all.evaluate("element => element.indeterminate") is False
             assert "is-all-selected" in (select_all_label.get_attribute("class") or "")
             page.get_by_text("本页已全选 2 条", exact=True).wait_for()
-            page.once("dialog", lambda dialog: dialog.dismiss())
             page.get_by_role("button", name="删除所选", exact=True).click()
+            page.get_by_role("alertdialog").get_by_role("button", name="取消", exact=True).click()
             assert page.locator(".vault-card").count() == 2
-            page.once("dialog", lambda dialog: dialog.accept())
             page.get_by_role("button", name="删除所选", exact=True).click()
+            page.get_by_role("alertdialog").get_by_role("button", name="确认删除", exact=True).click()
             page.get_by_text("已删除 2 条密码", exact=True).wait_for()
             page.get_by_text("保险箱为空", exact=True).wait_for()
 
@@ -354,9 +386,7 @@ def test_navigation_remains_keyboard_usable_at_narrow_200_percent_view(live_serv
             page = browser.new_page(viewport={"width": 375, "height": 800})
             _login(page, live_server)
             page.evaluate("document.documentElement.style.fontSize = '200%'")
-            assert page.evaluate(
-                "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"
-            )
+            assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
             scripts_link = page.get_by_role("navigation", name="主导航").get_by_role("link", name="脚本库")
             scripts_link.focus()
             assert scripts_link.evaluate("element => element === document.activeElement")
@@ -414,8 +444,17 @@ def test_edge_can_page_to_and_edit_records_after_200(live_server: str, isolated_
     ],
 )
 def test_classification_filters_and_page_jump(
-    live_server, isolated_app, module, nav_label, table, title_field, db_field,
-    category_field, category, other_category, category_label,
+    live_server,
+    isolated_app,
+    module,
+    nav_label,
+    table,
+    title_field,
+    db_field,
+    category_field,
+    category,
+    other_category,
+    category_label,
 ) -> None:
     client, _ = _api_client(live_server)
     client.close()
@@ -454,7 +493,10 @@ def test_classification_filters_and_page_jump(
             page.get_by_text("第 1 / 5 页", exact=True).wait_for(state="attached")
             assert oracle.get_attribute("title") == "Oracle（45）"
             if category_label:
-                assert categories.get_by_role("button", name=re.compile("^" + category)).get_attribute("aria-pressed") == "true"
+                assert (
+                    categories.get_by_role("button", name=re.compile("^" + category)).get_attribute("aria-pressed")
+                    == "true"
+                )
             page.get_by_role("combobox", name="每页条数").select_option("20")
             page.get_by_text("第 1 / 3 页", exact=True).wait_for(state="attached")
 
@@ -466,7 +508,9 @@ def test_classification_filters_and_page_jump(
                 assert dialog.get_by_label(label, exact=True).input_value() == category
             dialog.get_by_role("button", name="取消", exact=True).click()
 
-            page.get_by_placeholder("按标题搜索" + ("资源中心" if module == "resources" else nav_label)).fill("classification-target-040")
+            page.get_by_placeholder("按标题搜索" + ("资源中心" if module == "resources" else nav_label)).fill(
+                "classification-target-040"
+            )
             page.get_by_text("第 1 / 1 页", exact=True).wait_for(state="attached")
             page.get_by_text("classification-target-040", exact=True).wait_for()
             assert oracle.get_attribute("title") == "Oracle（45）"
@@ -476,7 +520,12 @@ def test_classification_filters_and_page_jump(
             page.get_by_text("mysql-record-0", exact=True).wait_for()
             assert page.get_by_role("button", name="下一页").is_disabled()
             if category_label:
-                assert page.get_by_role("group", name=category_label, exact=True).get_by_role("button", name=re.compile(r"^全部")).get_attribute("aria-pressed") == "true"
+                assert (
+                    page.get_by_role("group", name=category_label, exact=True)
+                    .get_by_role("button", name=re.compile(r"^全部"))
+                    .get_attribute("aria-pressed")
+                    == "true"
+                )
 
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
@@ -513,12 +562,14 @@ def test_pagination_stays_visible_during_loading_and_cached_page_changes(live_se
             def delay_page_response(route):
                 response = route.fetch()
                 page.wait_for_timeout(350)
-                during_loading.append(page.evaluate("""() => {
+                during_loading.append(
+                    page.evaluate("""() => {
                     const pager = document.querySelector('.pagination');
                     const rect = pager?.getBoundingClientRect();
                     return { rows: document.querySelectorAll('tbody tr, .library-record-list > li').length,
                         visible: !!rect && rect.top >= 0 && rect.bottom <= innerHeight + 2 };
-                }"""))
+                }""")
+                )
                 route.fulfill(response=response)
 
             page.route("**/api/scripts/?*", delay_page_response)
@@ -538,12 +589,21 @@ def test_pagination_stays_visible_during_loading_and_cached_page_changes(live_se
 @pytest.mark.browser
 @pytest.mark.parametrize(
     "module,nav_label,path_field,open_label,open_mode",
-    [("scripts", "脚本库", "file_path", "打开脚本", "edit"),
-     ("articles", "知识库", "file_path", "打开文档", "open"),
-     ("resources", "资源中心", "path", "打开资源", "open")],
+    [
+        ("scripts", "脚本库", "file_path", "打开脚本", "edit"),
+        ("articles", "知识库", "file_path", "打开文档", "open"),
+        ("resources", "资源中心", "path", "打开资源", "open"),
+    ],
 )
 def test_local_file_shortcuts_in_each_library(
-    live_server, tmp_path, monkeypatch, module, nav_label, path_field, open_label, open_mode,
+    live_server,
+    tmp_path,
+    monkeypatch,
+    module,
+    nav_label,
+    path_field,
+    open_label,
+    open_mode,
 ):
     from types import SimpleNamespace
     from backend import local_capabilities
@@ -552,7 +612,13 @@ def test_local_file_shortcuts_in_each_library(
 
     target = tmp_path / "快捷打开 测试.sql"
     target.write_text("select 1;", encoding="utf-8")
-    settings = Settings.from_env({"DBA_LOCAL_CAPABILITIES": "true", "DBA_ALLOWED_ROOTS": str(tmp_path), "DBA_ALLOWED_LOCAL_ACTIONS": "edit,folder,open"})
+    settings = Settings.from_env(
+        {
+            "DBA_LOCAL_CAPABILITIES": "true",
+            "DBA_ALLOWED_ROOTS": str(tmp_path),
+            "DBA_ALLOWED_LOCAL_ACTIONS": "edit,folder,open",
+        }
+    )
     monkeypatch.setattr(local_capabilities, "settings", settings)
     monkeypatch.setattr(launcher, "settings", settings)
     monkeypatch.setattr(launcher, "EDITORS", [])
@@ -562,7 +628,9 @@ def test_local_file_shortcuts_in_each_library(
     client, csrf = _api_client(live_server)
     title_field = "name" if module == "resources" else "title"
     label = "快捷入口测试"
-    response = client.post(f"/api/{module}/", headers={"X-CSRF-Token": csrf}, json={title_field: label, path_field: str(target)})
+    response = client.post(
+        f"/api/{module}/", headers={"X-CSRF-Token": csrf}, json={title_field: label, path_field: str(target)}
+    )
     response.raise_for_status()
     client.close()
 
@@ -570,7 +638,9 @@ def test_local_file_shortcuts_in_each_library(
         browser = _edge(playwright)
         try:
             page = browser.new_page()
-            page.add_init_script("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.__copiedPath = text; }}})")
+            page.add_init_script(
+                "Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.__copiedPath = text; }}})"
+            )
             _login(page, live_server)
             page.get_by_role("navigation", name="主导航").get_by_role("link", name=nav_label).click()
             page.get_by_role("button", name=f"{open_label}：{label}", exact=True).click()

@@ -15,13 +15,24 @@ def test_article_preview_survives_editor_and_reload(live_server, tmp_path, monke
     source = tmp_path / "article.md"
     source.write_text("# 原文件正文\n\n" + "继续阅读原文。\n\n" * 120, encoding="utf-8")
     monkeypatch.setattr(local_capabilities, "_enrolled_roots", set())
-    monkeypatch.setattr(local_capabilities, "settings", Settings.from_env({
-        "DBA_LOCAL_CAPABILITIES": "true", "DBA_ALLOWED_ROOTS": str(tmp_path), "DBA_ALLOWED_LOCAL_ACTIONS": "open,folder",
-    }))
+    monkeypatch.setattr(
+        local_capabilities,
+        "settings",
+        Settings.from_env(
+            {
+                "DBA_LOCAL_CAPABILITIES": "true",
+                "DBA_ALLOWED_ROOTS": str(tmp_path),
+                "DBA_ALLOWED_LOCAL_ACTIONS": "open,folder",
+            }
+        ),
+    )
     title = "正在阅读的文章"
     client, csrf = _api_client(live_server)
     with closing(client):
-        for payload in [{"title": title, "file_path": str(source), "wb_db": "Oracle"}, {"title": "另一篇文章", "wb_db": "Oracle"}]:
+        for payload in [
+            {"title": title, "file_path": str(source), "wb_db": "Oracle"},
+            {"title": "另一篇文章", "wb_db": "Oracle"},
+        ]:
             client.post("/api/articles/", json=payload, headers={"X-CSRF-Token": csrf}).raise_for_status()
 
     with sync_playwright() as playwright:
@@ -41,7 +52,14 @@ def test_article_preview_survives_editor_and_reload(live_server, tmp_path, monke
             position = document.evaluate("element => element.scrollTop")
             assert position > 100
             reads = []
-            page.on("request", lambda request: reads.append(request.url) if "/visual-preview" in request.url or "/preview-file/" in request.url else None)
+            page.on(
+                "request",
+                lambda request: (
+                    reads.append(request.url)
+                    if "/visual-preview" in request.url or "/preview-file/" in request.url
+                    else None
+                ),
+            )
 
             def preview_unchanged():
                 expect(original).to_be_visible()
@@ -53,7 +71,7 @@ def test_article_preview_survives_editor_and_reload(live_server, tmp_path, monke
                 _select_database(page, "Oracle")
                 create = page.get_by_role("button", name="新增", exact=True)
                 create.click()
-                new_editor = page.get_by_role("dialog", name="新增知识库")
+                new_editor = page.get_by_role("dialog", name="新增文章")
                 expect(new_editor).to_be_visible()
                 preview_unchanged()
                 new_editor.get_by_role("button", name="取消", exact=True).click()
@@ -66,14 +84,14 @@ def test_article_preview_survives_editor_and_reload(live_server, tmp_path, monke
 
                 other = page.locator(".library-record", has=page.get_by_role("button", name="预览：另一篇文章"))
                 other.get_by_role("button", name="查看/编辑", exact=True).click()
-                other_editor = page.get_by_role("dialog", name="编辑知识库")
+                other_editor = page.get_by_role("dialog", name="编辑文章")
                 expect(other_editor.get_by_label("标题", exact=True)).to_have_value("另一篇文章")
                 other_editor.get_by_role("button", name="取消", exact=True).click()
                 preview_unchanged()
 
             edit = preview.get_by_role("button", name="编辑", exact=True)
             edit.click()
-            editor = page.get_by_role("dialog", name="编辑知识库", exact=True)
+            editor = page.get_by_role("dialog", name="编辑文章", exact=True)
             expect(editor.get_by_label("标题", exact=True)).to_have_value(title)
             preview_unchanged()
             page.keyboard.press("Escape")
@@ -102,7 +120,9 @@ def test_article_preview_survives_editor_and_reload(live_server, tmp_path, monke
                 expect(original).to_be_visible()
             preview.get_by_role("button", name="关闭预览", exact=True).click()
             page.reload()
-            expect(page.get_by_role("button", name=f"预览：{new_title}", exact=True)).to_have_attribute("aria-pressed", "false")
+            expect(page.get_by_role("button", name=f"预览：{new_title}", exact=True)).to_have_attribute(
+                "aria-pressed", "false"
+            )
             expect(preview).to_have_count(0)
         finally:
             browser.close()

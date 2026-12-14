@@ -11,14 +11,12 @@ export type DesktopSettings = {
   supports_browser_mode?: boolean;
   browser_enabled?: boolean;
   browser_path?: string;
-  browser_component_ready?: boolean;
-  browser_component_removable?: boolean;
-  browser_running?: boolean;
-  browser_url?: string | null;
   browser_error?: string | null;
 };
 export type BrowserChoice = { name: string; path: string };
-export type DesktopChanges = Partial<Pick<DesktopSettings, "auto_start" | "silent_start" | "close_to_tray" | "browser_enabled" | "browser_path">>;
+export type DesktopChanges = Partial<
+  Pick<DesktopSettings, "auto_start" | "silent_start" | "close_to_tray" | "browser_enabled" | "browser_path">
+>;
 
 export const desktopSettingsApi = {
   read: (signal: AbortSignal) => api<DesktopSettings>("/api/desktop/settings", { signal }),
@@ -27,9 +25,13 @@ export const desktopSettingsApi = {
   browsers: () => api<BrowserChoice[]>("/api/desktop/browsers"),
   pickBrowser: () => api<BrowserChoice | null>("/api/desktop/browsers/pick", { method: "POST" }),
   openBrowser: () => api<void>("/api/desktop/browser/open", { method: "POST" }),
-  removeComponent: () => api<DesktopSettings>("/api/desktop/browser-component", { method: "DELETE" }),
 };
 
 export function useDesktopSettings(enabled: boolean) {
-  return useQuery({ queryKey: ["desktop", "settings"], queryFn: ({ signal }) => desktopSettingsApi.read(signal), enabled, refetchOnWindowFocus: "always" });
+  return useQuery({
+    queryKey: ["desktop", "settings"],
+    queryFn: ({ signal }) => desktopSettingsApi.read(signal),
+    enabled,
+    refetchOnWindowFocus: "always",
+  });
 }

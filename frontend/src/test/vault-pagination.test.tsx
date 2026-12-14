@@ -4,8 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Vault } from "../pages/Vault";
 
 const mocks = vi.hoisted(() => ({ encrypt: vi.fn(), decrypt: vi.fn(), unlock: vi.fn() }));
-vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ session: { user: { id: 1 }, reauthenticated_until: "2099-01-01T00:00:00Z" }, reauthenticate: vi.fn() }) }));
-vi.mock("../vault/crypto", () => ({ encryptSecret: mocks.encrypt, decryptSecret: mocks.decrypt, unlockVault: mocks.unlock, createVaultProfile: vi.fn() }));
+vi.mock("../auth/AuthContext", () => ({
+  useAuth: () => ({
+    session: { user: { id: 1 }, reauthenticated_until: "2099-01-01T00:00:00Z" },
+    reauthenticate: vi.fn(),
+  }),
+}));
+vi.mock("../vault/crypto", () => ({
+  encryptSecret: mocks.encrypt,
+  decryptSecret: mocks.decrypt,
+  unlockVault: mocks.unlock,
+  createVaultProfile: vi.fn(),
+}));
 
 let requests: string[];
 let updates: Array<Record<string, unknown>>;
@@ -16,41 +26,84 @@ let deleteFailure: number | null;
 const cipher = (id: number, revision = 1) => ({ id, item_key: `key-${id}`, revision, ciphertext: `cipher-${id}` });
 
 beforeEach(() => {
-  requests = []; updates = []; conflict = false; failSecondPage = false;
-  deleted = new Set(); deleteFailure = null;
+  requests = [];
+  updates = [];
+  conflict = false;
+  failSecondPage = false;
+  deleted = new Set();
+  deleteFailure = null;
   mocks.unlock.mockResolvedValue(new Uint8Array(32));
-  mocks.decrypt.mockImplementation(async (_key, item) => ({ site: `Site ${item.id}`, url: "", username: "user", password: "secret", category: "测试", notes: "", favorite: item.id === 201 }));
-  mocks.encrypt.mockImplementation(async (_key, _user, secret, itemKey) => ({ item_key: itemKey, ciphertext: JSON.stringify(secret) }));
-  vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
-    requests.push(path);
-    if (path === "/api/vault/profile") return Response.json({ initialized: true, profile: { recovery_confirmed_at: "2026-01-01" } });
-    if (path === "/api/vault/legacy/status") return Response.json({ backend_entries: 0 });
-    if (path === "/api/vault/captcha") return Response.json({ challenge_id: "a".repeat(32), image: "data:image/svg+xml;base64,PHN2Zy8+", expires_in: 180 });
-    if (path === "/api/vault/profile/recover" && init?.method === "PUT") return Response.json({ updated_at: "2026-01-01" });
-    if (path.startsWith("/api/vault/items?")) {
-      const page = Number(new URL(path, "http://localhost").searchParams.get("page"));
-      if (page === 2 && failSecondPage) return Response.json({}, { status: 500 });
-      return Response.json({ items: (page === 1 ? Array.from({ length: 200 }, (_, index) => cipher(index + 1)) : [cipher(201, 2)]).filter((item) => !deleted.has(item.id)), total: 201 - deleted.size, page, pages: 2, has_next: page === 1 });
-    }
-    if (path.startsWith("/api/vault/items/") && init?.method === "DELETE") {
-      const id = Number(path.split("/").pop()!.split("?")[0]);
-      if (id === deleteFailure) return Response.json({}, { status: 409 });
-      deleted.add(id); return Response.json({ ok: true });
-    }
-    if (path === "/api/vault/items/201" && init?.method === "PUT") {
-      updates.push(JSON.parse(String(init.body)));
-      if (conflict && updates.length === 1) return Response.json({}, { status: 409 });
-      return Response.json({ ok: true });
-    }
-    throw new Error(`Unexpected request: ${path}`);
+  mocks.decrypt.mockImplementation(async (_key, item) => ({
+    site: `Site ${item.id}`,
+    url: "",
+    username: "user",
+    password: "secret",
+    category: "测试",
+    notes: "",
+    favorite: item.id === 201,
   }));
+  mocks.encrypt.mockImplementation(async (_key, _user, secret, itemKey) => ({
+    item_key: itemKey,
+    ciphertext: JSON.stringify(secret),
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      requests.push(path);
+      if (path === "/api/vault/profile")
+        return Response.json({ initialized: true, profile: { recovery_confirmed_at: "2026-01-01" } });
+      if (path === "/api/vault/legacy/status") return Response.json({ backend_entries: 0 });
+      if (path === "/api/vault/captcha")
+        return Response.json({
+          challenge_id: "a".repeat(32),
+          image: "data:image/svg+xml;base64,PHN2Zy8+",
+          expires_in: 180,
+        });
+      if (path === "/api/vault/profile/recover" && init?.method === "PUT")
+        return Response.json({ updated_at: "2026-01-01" });
+      if (path.startsWith("/api/vault/items?")) {
+        const page = Number(new URL(path, "http://localhost").searchParams.get("page"));
+        if (page === 2 && failSecondPage) return Response.json({}, { status: 500 });
+        return Response.json({
+          items: (page === 1 ? Array.from({ length: 200 }, (_, index) => cipher(index + 1)) : [cipher(201, 2)]).filter(
+            (item) => !deleted.has(item.id),
+          ),
+          total: 201 - deleted.size,
+          page,
+          pages: 2,
+          has_next: page === 1,
+        });
+      }
+      if (path.startsWith("/api/vault/items/") && init?.method === "DELETE") {
+        const id = Number(path.split("/").pop()!.split("?")[0]);
+        if (id === deleteFailure) return Response.json({}, { status: 409 });
+        deleted.add(id);
+        return Response.json({ ok: true });
+      }
+      if (path === "/api/vault/items/201" && init?.method === "PUT") {
+        updates.push(JSON.parse(String(init.body)));
+        if (conflict && updates.length === 1) return Response.json({}, { status: 409 });
+        return Response.json({ ok: true });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    }),
+  );
   vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
 
 async function unlock() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  render(<QueryClientProvider client={client}><Vault /></QueryClientProvider>);
+  render(
+    <QueryClientProvider client={client}>
+      <Vault />
+    </QueryClientProvider>,
+  );
   const input = await screen.findByLabelText("保险箱主密码");
   fireEvent.change(input, { target: { value: "long-master-password" } });
   fireEvent.submit(input.closest("form")!);
@@ -67,14 +120,24 @@ describe("vault complete loading, pagination and favorites", () => {
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("名称或备注"), { target: { value: "unsaved draft" } });
     vi.mocked(fetch).mockImplementationOnce(async () => Response.json({}, { status: 503 }));
-    await act(async () => { await client.invalidateQueries({ queryKey: ["vault", "profile"] }); });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["vault", "profile"] });
+    });
     expect(await screen.findByText("保险箱状态暂未同步，恢复连接后会自动重试。")).toBeInTheDocument();
     expect(dialog).toBeInTheDocument();
     expect(within(dialog).getByLabelText("名称或备注")).toHaveValue("unsaved draft");
   });
 
   it("offers distinct nonempty categories from all pages even when filtered, and saves a new category", async () => {
-    mocks.decrypt.mockImplementation(async (_key, item) => ({ site: `Site ${item.id}`, url: "", username: "user", password: "secret", category: item.id === 201 ? "其他页分类" : item.id === 2 ? " 工作 " : item.id === 3 ? "  " : "工作", notes: "", favorite: item.id === 201 }));
+    mocks.decrypt.mockImplementation(async (_key, item) => ({
+      site: `Site ${item.id}`,
+      url: "",
+      username: "user",
+      password: "secret",
+      category: item.id === 201 ? "其他页分类" : item.id === 2 ? " 工作 " : item.id === 3 ? "  " : "工作",
+      notes: "",
+      favorite: item.id === 201,
+    }));
     await unlock();
     await screen.findByRole("heading", { name: "Site 1" });
     fireEvent.click(screen.getByRole("button", { name: "仅看收藏" }));
@@ -83,7 +146,11 @@ describe("vault complete loading, pagination and favorites", () => {
     let category = within(dialog).getByRole("combobox", { name: "分类" });
     expect(category).toHaveValue("");
     fireEvent.click(within(dialog).getByRole("button", { name: "选择已有分类" }));
-    expect(within(dialog).getAllByRole("option").map((option) => option.textContent)).toEqual(["工作", "其他页分类"]);
+    expect(
+      within(dialog)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["工作", "其他页分类"]);
     fireEvent.click(within(dialog).getByRole("option", { name: "工作" }));
     expect(category).toHaveValue("工作");
     expect(mocks.encrypt).not.toHaveBeenCalled();
@@ -93,7 +160,11 @@ describe("vault complete loading, pagination and favorites", () => {
     category = within(dialog).getByRole("combobox", { name: "分类" });
     expect(category).toHaveValue("其他页分类");
     fireEvent.click(within(dialog).getByRole("button", { name: "选择已有分类" }));
-    expect(within(dialog).getAllByRole("option").map((option) => option.textContent)).toEqual(["工作", "其他页分类"]);
+    expect(
+      within(dialog)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["工作", "其他页分类"]);
     fireEvent.change(category, { target: { value: "新分类" } });
     fireEvent.submit(category.closest("form")!);
     await waitFor(() => expect(updates).toHaveLength(1));
@@ -102,7 +173,15 @@ describe("vault complete loading, pagination and favorites", () => {
   });
 
   it("allows free category entry when there are no existing categories", async () => {
-    mocks.decrypt.mockImplementation(async (_key, item) => ({ site: `Site ${item.id}`, url: "", username: "", password: "secret", category: "", notes: "", favorite: false }));
+    mocks.decrypt.mockImplementation(async (_key, item) => ({
+      site: `Site ${item.id}`,
+      url: "",
+      username: "",
+      password: "secret",
+      category: "",
+      notes: "",
+      favorite: false,
+    }));
     await unlock();
     await screen.findByRole("heading", { name: "Site 1" });
     fireEvent.click(screen.getByRole("button", { name: "新增条目" }));
@@ -164,7 +243,10 @@ describe("vault complete loading, pagination and favorites", () => {
     fireEvent.change(input, { target: { value: "test-only-updated-password" } });
     fireEvent.submit(input.closest("form")!);
     await waitFor(() => expect(updates).toHaveLength(1));
-    expect(mocks.encrypt.mock.calls.at(-1)?.[2]).toMatchObject({ password: "test-only-updated-password", favorite: true });
+    expect(mocks.encrypt.mock.calls.at(-1)?.[2]).toMatchObject({
+      password: "test-only-updated-password",
+      favorite: true,
+    });
     expect(updates[0].revision).toBe(2);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
@@ -173,7 +255,11 @@ describe("vault complete loading, pagination and favorites", () => {
 
   it("recovers the master password from the locked gate after login-password and captcha verification", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    render(<QueryClientProvider client={client}><Vault /></QueryClientProvider>);
+    render(
+      <QueryClientProvider client={client}>
+        <Vault />
+      </QueryClientProvider>,
+    );
     fireEvent.click(await screen.findByRole("button", { name: "忘记密码" }));
     await screen.findByRole("img", { name: "本机验证码" });
     fireEvent.change(screen.getByLabelText("登录密码"), { target: { value: "LoginPass9!" } });
@@ -205,17 +291,46 @@ describe("vault complete loading, pagination and favorites", () => {
 
   it("sorts cards by name with natural case-insensitive ordering", async () => {
     for (let id = 4; id <= 201; id += 1) deleted.add(id);
-    const names = new Map([[1, "zulu"], [2, "Alpha"], [3, "beta"]]);
-    mocks.decrypt.mockImplementation(async (_key, item) => ({ site: names.get(item.id) ?? `Site ${item.id}`, url: "", username: "user", password: "secret", category: "测试", notes: "", favorite: false }));
+    const names = new Map([
+      [1, "zulu"],
+      [2, "Alpha"],
+      [3, "beta"],
+    ]);
+    mocks.decrypt.mockImplementation(async (_key, item) => ({
+      site: names.get(item.id) ?? `Site ${item.id}`,
+      url: "",
+      username: "user",
+      password: "secret",
+      category: "测试",
+      notes: "",
+      favorite: false,
+    }));
     await unlock();
     await screen.findByRole("heading", { name: "Alpha" });
-    expect(Array.from(document.querySelectorAll(".vault-card h3"), (heading) => heading.textContent)).toEqual(["Alpha", "beta", "zulu"]);
+    expect(Array.from(document.querySelectorAll(".vault-card h3"), (heading) => heading.textContent)).toEqual([
+      "Alpha",
+      "beta",
+      "zulu",
+    ]);
   });
 
   it("groups the complete vault by category and filters before pagination", async () => {
     for (let id = 5; id <= 201; id += 1) deleted.add(id);
-    const categories = new Map([[1, "工作"], [2, "个人"], [3, " 工作 "], [4, ""]]);
-    mocks.decrypt.mockImplementation(async (_key, item) => ({ site: `Site ${item.id}`, url: "", username: "user", password: "secret", category: categories.get(item.id) ?? "", notes: "", favorite: false }));
+    const categories = new Map([
+      [1, "工作"],
+      [2, "个人"],
+      [3, " 工作 "],
+      [4, ""],
+    ]);
+    mocks.decrypt.mockImplementation(async (_key, item) => ({
+      site: `Site ${item.id}`,
+      url: "",
+      username: "user",
+      password: "secret",
+      category: categories.get(item.id) ?? "",
+      notes: "",
+      favorite: false,
+    }));
     await unlock();
     const groups = await screen.findByRole("group", { name: "保险箱分类分组" });
     expect(within(groups).getByRole("button", { name: "全部分类，4 条" })).toHaveAttribute("aria-pressed", "true");
@@ -246,15 +361,16 @@ describe("vault complete loading, pagination and favorites", () => {
   });
 
   it("cancels bulk deletion without sending requests, then deletes only selected revisions", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    await unlock(); await screen.findByRole("heading", { name: "Site 1" });
+    await unlock();
+    await screen.findByRole("heading", { name: "Site 1" });
     fireEvent.click(screen.getByRole("checkbox", { name: "选择 Site 1" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "选择 Site 2" }));
     fireEvent.click(screen.getByRole("button", { name: "删除所选" }));
     expect(deleted.size).toBe(0);
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("2 条"));
-    confirm.mockReturnValue(true);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("2 条");
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
     fireEvent.click(screen.getByRole("button", { name: "删除所选" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
     await screen.findByText("已删除 2 条密码");
     expect([...deleted]).toEqual([1, 2]);
     expect(requests).toContain("/api/vault/items/1?revision=1");
@@ -263,7 +379,8 @@ describe("vault complete loading, pagination and favorites", () => {
   });
 
   it("clears selection on page and filter changes and selects only the current page", async () => {
-    await unlock(); await screen.findByRole("heading", { name: "Site 1" });
+    await unlock();
+    await screen.findByRole("heading", { name: "Site 1" });
     const selectAll = screen.getByRole("checkbox", { name: "全选当前页" });
     fireEvent.click(screen.getByRole("checkbox", { name: "选择 Site 1" }));
     expect(selectAll).not.toBeChecked();
@@ -284,10 +401,12 @@ describe("vault complete loading, pagination and favorites", () => {
   });
 
   it("stops bulk deletion on conflict and reports partial completion without force retry", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true); deleteFailure = 2;
-    await unlock(); await screen.findByRole("heading", { name: "Site 1" });
+    deleteFailure = 2;
+    await unlock();
+    await screen.findByRole("heading", { name: "Site 1" });
     for (const id of [1, 2, 3]) fireEvent.click(screen.getByRole("checkbox", { name: `选择 Site ${id}` }));
     fireEvent.click(screen.getByRole("button", { name: "删除所选" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
     await screen.findByText(/删除已暂停：已删除 1 条/);
     expect([...deleted]).toEqual([1]);
     expect(requests.filter((path) => path === "/api/vault/items/2?revision=1")).toHaveLength(1);
@@ -338,7 +457,6 @@ describe("vault complete loading, pagination and favorites", () => {
 
   it("can remove a favorite and reloads all pages before retrying an edit conflict", async () => {
     conflict = true;
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     await unlock();
     await screen.findByRole("heading", { name: "Site 1" });
     fireEvent.click(screen.getByRole("button", { name: "仅看收藏" }));
@@ -346,10 +464,13 @@ describe("vault complete loading, pagination and favorites", () => {
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "收藏此条目" }));
     fireEvent.submit(within(dialog).getByLabelText("名称或备注").closest("form")!);
+    fireEvent.click(await screen.findByRole("button", { name: "重新应用" }));
     await waitFor(() => expect(updates).toHaveLength(2));
     expect(updates[1].revision).toBe(2);
     expect(JSON.parse(String(updates[1].ciphertext)).favorite).toBe(false);
-    expect(requests.filter((path) => path === "/api/vault/items?page=2&page_size=200").length).toBeGreaterThanOrEqual(2);
+    expect(requests.filter((path) => path === "/api/vault/items?page=2&page_size=200").length).toBeGreaterThanOrEqual(
+      2,
+    );
   });
 
   it("does not display a partial list when a later cipher page fails", async () => {
@@ -374,11 +495,18 @@ describe("vault complete loading, pagination and favorites", () => {
 
   it("ignores a decryption failure that completes after the vault was locked", async () => {
     let rejectDecrypt!: (reason: Error) => void;
-    mocks.decrypt.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectDecrypt = reject; }));
+    mocks.decrypt.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectDecrypt = reject;
+        }),
+    );
     await unlock();
     await waitFor(() => expect(mocks.decrypt).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "立即锁定" }));
-    await act(async () => { rejectDecrypt(new Error("late decrypt error")); });
+    await act(async () => {
+      rejectDecrypt(new Error("late decrypt error"));
+    });
     expect(screen.getByRole("heading", { name: "保险箱已锁定" })).toBeInTheDocument();
     expect(screen.queryByText("密文校验失败，保险箱已锁定")).not.toBeInTheDocument();
   });

@@ -18,8 +18,12 @@ def test_frequently_viewed_scripts_are_pinned_without_changing_search(client):
 
     assert client.get("/api/scripts/", params={"auto_pin": "1"}).json()["items"][0]["id"] == older
     assert client.get("/api/scripts/").json()["items"][0]["id"] == newer
-    assert client.get("/api/scripts/", params={"auto_pin": "1", "keyword": "SQL test"}).json()["items"][0]["id"] == newer
-    located = client.get("/api/scripts/", params={"auto_pin": "1", "db_type": "MySQL", "locate_id": newer, "page_size": 1})
+    assert (
+        client.get("/api/scripts/", params={"auto_pin": "1", "keyword": "SQL test"}).json()["items"][0]["id"] == newer
+    )
+    located = client.get(
+        "/api/scripts/", params={"auto_pin": "1", "db_type": "MySQL", "locate_id": newer, "page_size": 1}
+    )
     assert located.status_code == 200, located.text
     assert located.json()["page"] == 2
     assert located.json()["items"][0]["id"] == newer
@@ -84,7 +88,14 @@ def test_window_startup_settings_persist_and_report_save_errors(live_server, tmp
             expect(close).to_be_checked()
             expect(close).to_be_enabled()
             page.screenshot(path=str(Path(os.environ["TEMP"]) / f"window-startup-{theme}.png"))
-            page.route("**/api/desktop/settings", lambda route: route.fulfill(status=503, json={"detail": "测试保存失败"}) if route.request.method == "PUT" else route.continue_())
+            page.route(
+                "**/api/desktop/settings",
+                lambda route: (
+                    route.fulfill(status=503, json={"detail": "测试保存失败"})
+                    if route.request.method == "PUT"
+                    else route.continue_()
+                ),
+            )
             auto.click()
             expect(dialog.get_by_role("alert")).to_contain_text("测试保存失败")
             expect(auto).to_be_checked()
@@ -121,9 +132,17 @@ def test_forge_settings_open_from_sidebar_and_control_navigation(live_server, mo
             sidebar.get_by_role("button", name="设置", exact=True).click()
             settings = page.get_by_role("dialog", name="设置")
             categories = settings.get_by_role("navigation", name="设置分类")
-            expect(categories.get_by_role("button")).to_have_text([
-                "外观与阅读", "工作区", "窗口与启动", "通知", "密码库安全", "快捷键", "关于",
-            ])
+            expect(categories.get_by_role("button")).to_have_text(
+                [
+                    "外观与阅读",
+                    "工作区",
+                    "窗口与启动",
+                    "通知",
+                    "密码库安全",
+                    "快捷键",
+                    "关于",
+                ]
+            )
             expect(categories.get_by_role("button", name="导航栏", exact=True)).to_have_count(0)
             expect(settings.get_by_role("searchbox", name="搜索设置")).to_be_focused()
             expect(settings.get_by_role("combobox").nth(0)).to_have_attribute("aria-label", "界面密度")
@@ -147,7 +166,9 @@ def test_forge_settings_open_from_sidebar_and_control_navigation(live_server, mo
                 if position == "right":
                     assert page.locator(".sidebar").evaluate("(element) => element.getBoundingClientRect().x > 1000")
                 if position == "bottom":
-                    assert page.locator(".sidebar").evaluate("(element) => element.getBoundingClientRect().bottom") == 880
+                    assert (
+                        page.locator(".sidebar").evaluate("(element) => element.getBoundingClientRect().bottom") == 880
+                    )
             page.keyboard.press("Escape")
             expect(settings).to_have_count(0)
             page.get_by_role("separator", name="调整主侧边栏宽度").focus()
@@ -161,9 +182,9 @@ def test_forge_settings_open_from_sidebar_and_control_navigation(live_server, mo
             page.keyboard.press("Escape")
             page.keyboard.press("Control+Shift+P")
             commands = page.get_by_role("dialog", name="快捷操作")
-            commands.get_by_role("textbox", name="搜索快捷操作").fill("新建脚本")
+            commands.get_by_role("textbox", name="搜索快捷操作").fill("新增脚本")
             page.keyboard.press("Enter")
-            editor = page.get_by_role("dialog", name="新增脚本库")
+            editor = page.get_by_role("dialog", name="新增脚本")
             editor.get_by_label("名称").fill("设置功能测试脚本")
             editor.locator('textarea[name="content"]').fill("select 1;\nselect 2;")
             page.keyboard.press("Control+s")
@@ -187,10 +208,16 @@ def test_desktop_overlays_leave_window_controls_available_and_fill_preview(live_
     from backend import auth
 
     client, csrf = _api_client(live_server)
-    created = client.post("/api/articles/", headers={"X-CSRF-Token": csrf}, json={
-        "title": "预览布局验收.pdf", "file_path": str(tmp_path / "preview.pdf"),
-        "wb_db": "Oracle", "category": "安装与升级",
-    })
+    created = client.post(
+        "/api/articles/",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "title": "预览布局验收.pdf",
+            "file_path": str(tmp_path / "preview.pdf"),
+            "wb_db": "Oracle",
+            "category": "安装与升级",
+        },
+    )
     created.raise_for_status()
     monkeypatch.setattr(auth, "_desktop_token", "test-only-desktop-overlay")
     screenshots = Path(os.environ["TEMP"])
@@ -214,14 +241,23 @@ def test_desktop_overlays_leave_window_controls_available_and_fill_preview(live_
                 }
               }};
             })()""")
-            page.route("**/api/articles/*/visual-preview", lambda route: route.fulfill(json={
-                "filename": "预览布局验收.pdf", "viewer": "kkFileView",
-                "viewer_url": "http://127.0.0.1:8012/preview-layout-fixture",
-            }))
-            page.route("**/preview-layout-fixture", lambda route: route.fulfill(
-                content_type="text/html; charset=utf-8",
-                body="<body style='margin:0;background:#eee'><header style='padding:12px;background:#ddd'>PDF 预览工具栏</header><article style='margin:20px;padding:30px;background:white;height:1800px'>隔离预览文档</article></body>",
-            ))
+            page.route(
+                "**/api/articles/*/visual-preview",
+                lambda route: route.fulfill(
+                    json={
+                        "filename": "预览布局验收.pdf",
+                        "viewer": "kkFileView",
+                        "viewer_url": "http://127.0.0.1:8012/preview-layout-fixture",
+                    }
+                ),
+            )
+            page.route(
+                "**/preview-layout-fixture",
+                lambda route: route.fulfill(
+                    content_type="text/html; charset=utf-8",
+                    body="<body style='margin:0;background:#eee'><header style='padding:12px;background:#ddd'>PDF 预览工具栏</header><article style='margin:20px;padding:30px;background:white;height:1800px'>隔离预览文档</article></body>",
+                ),
+            )
             page.goto(f"{live_server}/#desktop=test-only-desktop-overlay")
             expect(page.locator(".desktop-window-controls")).to_be_visible()
             if theme == "dark":
@@ -239,7 +275,9 @@ def test_desktop_overlays_leave_window_controls_available_and_fill_preview(live_
                 dialog = page.get_by_role("dialog", name=name, exact=True)
                 expect(dialog).to_be_visible()
                 assert page.locator(".app-dialog-shade").evaluate("(node) => getComputedStyle(node).clipPath") == "none"
-                assert "linear-gradient" in page.locator(".app-dialog-shade").evaluate("(node) => getComputedStyle(node).maskImage")
+                assert "linear-gradient" in page.locator(".app-dialog-shade").evaluate(
+                    "(node) => getComputedStyle(node).maskImage"
+                )
                 page.screenshot(path=str(screenshots / f"overlay-{name}-{theme}.png"))
                 if name == "设置":
                     expect(dialog.get_by_role("searchbox", name="搜索设置")).to_be_focused()

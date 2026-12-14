@@ -3,7 +3,17 @@ import { createPortal } from "react-dom";
 import { preferenceEvent } from "../preferences";
 
 // Keep desktop window controls available while the dialog blocks the workspace.
-export function AppDialog({ children, className, labelledBy, describedBy, onClose, initialFocus, dimBackground = true, inert = false, role = "dialog" }: {
+export function AppDialog({
+  children,
+  className,
+  labelledBy,
+  describedBy,
+  onClose,
+  initialFocus,
+  dimBackground = true,
+  inert = false,
+  role = "dialog",
+}: {
   children: ReactNode;
   className: string;
   labelledBy: string;
@@ -27,13 +37,21 @@ export function AppDialog({ children, className, labelledBy, describedBy, onClos
       if (!currentControls) return;
       const rect = currentControls.getBoundingClientRect();
       const titlebar = currentControls.closest(".topbar, .sidebar");
-      setBounds({ top: titlebar?.getBoundingClientRect().bottom ?? rect.bottom, left: rect.left, right: rect.right, bottom: rect.bottom });
+      setBounds({
+        top: titlebar?.getBoundingClientRect().bottom ?? rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        bottom: rect.bottom,
+      });
     }
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(controls);
     let frame = 0;
-    const layoutChanged = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); };
+    const layoutChanged = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
     window.addEventListener(preferenceEvent, layoutChanged);
     window.addEventListener("resize", measure);
     return () => {
@@ -49,7 +67,11 @@ export function AppDialog({ children, className, labelledBy, describedBy, onClos
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const node = dialog.current!;
-    (initialFocus?.current ?? node.querySelector<HTMLElement>("[autofocus], input, button, select, textarea") ?? node).focus({ preventScroll: true });
+    (
+      initialFocus?.current ??
+      node.querySelector<HTMLElement>("[autofocus], input, button, select, textarea") ??
+      node
+    ).focus({ preventScroll: true });
     function escape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       const open = [...document.querySelectorAll("dialog[open][data-app-dialog]")];
@@ -74,11 +96,36 @@ export function AppDialog({ children, className, labelledBy, describedBy, onClos
     "--window-controls-right": `${bounds.right}px`,
     "--window-controls-bottom": `${bounds.bottom}px`,
   } as CSSProperties;
-  return createPortal(<div className="app-dialog-layer" data-desktop={bounds.top > 0 ? "" : undefined} style={style} inert={inert} aria-hidden={inert || undefined}>
-    {dimBackground && <div className="app-dialog-shade" aria-hidden="true" />}
-    <div className="app-dialog-dismiss" aria-hidden="true" onPointerDown={(event) => { if (event.button === 0) close.current(); }} />
-    <dialog open data-app-dialog ref={dialog} className={className} role={role} aria-modal={role === "alertdialog" || undefined} aria-labelledby={labelledBy} aria-describedby={describedBy} tabIndex={-1}>
-      {children}
-    </dialog>
-  </div>, document.body);
+  return createPortal(
+    <div
+      className="app-dialog-layer"
+      data-desktop={bounds.top > 0 ? "" : undefined}
+      style={style}
+      inert={inert}
+      aria-hidden={inert || undefined}
+    >
+      {dimBackground && <div className="app-dialog-shade" aria-hidden="true" />}
+      <div
+        className="app-dialog-dismiss"
+        aria-hidden="true"
+        onPointerDown={(event) => {
+          if (event.button === 0) close.current();
+        }}
+      />
+      <dialog
+        open
+        data-app-dialog
+        ref={dialog}
+        className={className}
+        role={role}
+        aria-modal={role === "alertdialog" || undefined}
+        aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
+        tabIndex={-1}
+      >
+        {children}
+      </dialog>
+    </div>,
+    (role === "alertdialog" && document.querySelector("dialog[open]:not([data-app-dialog])")) || document.body,
+  );
 }

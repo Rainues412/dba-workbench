@@ -23,7 +23,7 @@ def test_favorite_burst_and_failure_feedback(live_server, tmp_path):
                 favorite.focus()
                 favorite.press("Space")
                 expect(favorite).to_have_attribute("aria-pressed", "true")
-                expect(page.get_by_text("记录已更新", exact=True)).to_have_count(0)
+                expect(page.get_by_text("已保存", exact=True)).to_have_count(0)
                 animation = favorite.evaluate("""button => {
                     const animations = button.getAnimations({subtree: true});
                     for (const animation of animations) { animation.pause(); animation.currentTime = 252; }
@@ -52,7 +52,14 @@ def test_favorite_burst_and_failure_feedback(live_server, tmp_path):
             expect(page.locator(".favorite-particles")).to_have_count(0)
             favorite.click()
             expect(favorite).to_have_attribute("aria-pressed", "false")
-            page.route("**/api/articles/*", lambda route: route.fulfill(status=500, json={"detail": "收藏失败，请重试"}) if route.request.method == "PUT" else route.continue_())
+            page.route(
+                "**/api/articles/*",
+                lambda route: (
+                    route.fulfill(status=500, json={"detail": "收藏失败，请重试"})
+                    if route.request.method == "PUT"
+                    else route.continue_()
+                ),
+            )
             favorite.click()
             expect(page.get_by_role("alert")).to_have_text("收藏失败，请重试")
             expect(favorite).to_have_attribute("aria-pressed", "false")
@@ -64,9 +71,14 @@ def test_favorite_burst_and_failure_feedback(live_server, tmp_path):
 
 
 @pytest.mark.browser
-@pytest.mark.parametrize("module,name", [
-    ("scripts", "脚本库"), ("articles", "知识库"), ("resources", "资源中心"),
-])
+@pytest.mark.parametrize(
+    "module,name",
+    [
+        ("scripts", "脚本库"),
+        ("articles", "知识库"),
+        ("resources", "资源中心"),
+    ],
+)
 def test_favorite_checkbox_style_and_keyboard_filter(live_server, tmp_path, module, name):
     client, csrf = _api_client(live_server)
     title_field = "name" if module == "resources" else "title"
@@ -74,7 +86,9 @@ def test_favorite_checkbox_style_and_keyboard_filter(live_server, tmp_path, modu
     favorite = client.post(f"/api/{module}/", json={title_field: "收藏记录"}, headers=headers)
     favorite.raise_for_status()
     row = favorite.json()
-    updated = client.put(f"/api/{module}/{row['id']}", json={"is_favorite": 1}, headers={**headers, "If-Match": str(row["revision"])})
+    updated = client.put(
+        f"/api/{module}/{row['id']}", json={"is_favorite": 1}, headers={**headers, "If-Match": str(row["revision"])}
+    )
     updated.raise_for_status()
     row = updated.json()
     client.post(f"/api/{module}/", json={title_field: "普通记录"}, headers=headers).raise_for_status()
@@ -101,7 +115,14 @@ def test_favorite_checkbox_style_and_keyboard_filter(live_server, tmp_path, modu
                     return {width: style.width, height: style.height, minHeight: style.minHeight,
                         padding: style.padding, boxShadow: style.boxShadow, outlineWidth: style.outlineWidth};
                 }""")
-                assert style == {"width": "16px", "height": "16px", "minHeight": "0px", "padding": "0px", "boxShadow": "none", "outlineWidth": "0px"}
+                assert style == {
+                    "width": "16px",
+                    "height": "16px",
+                    "minHeight": "0px",
+                    "padding": "0px",
+                    "boxShadow": "none",
+                    "outlineWidth": "0px",
+                }
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 checkbox.scroll_into_view_if_needed()
                 page.screenshot(path=str(tmp_path / f"{module}-{theme}-{width}.png"))
@@ -112,11 +133,17 @@ def test_favorite_checkbox_style_and_keyboard_filter(live_server, tmp_path, modu
                 assert checkbox.evaluate("element => getComputedStyle(element).outlineWidth") == "2px"
                 checkbox.press("Space")
                 expect(checkbox).not_to_be_checked()
-            updated = client.put(f"/api/{module}/{row['id']}", json={"is_favorite": 0}, headers={**headers, "If-Match": str(row["revision"])})
+            updated = client.put(
+                f"/api/{module}/{row['id']}",
+                json={"is_favorite": 0},
+                headers={**headers, "If-Match": str(row["revision"])},
+            )
             updated.raise_for_status()
             page.reload(wait_until="networkidle")
             checkbox.check()
-            expect(page.get_by_text(f"没有{'资源中心' if module == 'resources' else name}数据", exact=True)).to_be_visible()
+            expect(
+                page.get_by_text(f"没有{'资源中心' if module == 'resources' else name}数据", exact=True)
+            ).to_be_visible()
             assert checkbox.bounding_box()["height"] == 16
         finally:
             browser.close()

@@ -5,6 +5,22 @@ type ApiErrorBody = {
   detail?: string;
 };
 
+// 兼容旧版 HTTP 服务返回的英文错误。新版接口优先使用业务错误码。
+const errors = [
+  ["VAULT_LOCKED", "Vault unlock required", "请先解锁密码保险箱。"],
+  ["REAUTH_REQUIRED", "Recent password verification required", "请重新验证登录密码。"],
+  ["REVISION_CONFLICT", "Record was changed by another client", "记录已在其他窗口修改，请刷新后重试。"],
+  ["VAULT_NOT_INITIALIZED", "Vault is not initialized", "请先创建密码保险箱。"],
+  ["INVALID_CSRF", "Invalid CSRF token", "会话校验失败，请重新打开工作台。"],
+] as const;
+const legacyText = new Map([
+  ["Record not found", "记录不存在或已删除。"],
+  ["Task not found", "任务不存在或已删除。"],
+  ["Request validation failed", "请检查填写的内容。"],
+  ["Internal server error", "服务异常，请稍后重试。"],
+  ["Authentication required", "请从工作台重新打开。"],
+]);
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -12,8 +28,19 @@ export class ApiError extends Error {
     message: string,
     public readonly requestId?: string,
   ) {
-    super(message);
+    const mapped = errors.find(([key]) => key === code) ?? errors.find(([, text]) => text === message);
+    super(mapped?.[2] ?? legacyText.get(message) ?? message);
+    this.code = mapped?.[0] ?? code;
   }
+}
+
+function requestError(status: number, code: string, message: string, requestId?: string) {
+  const error = new ApiError(status, code, message, requestId);
+  if (status === 403) {
+    if (error.code === "VAULT_LOCKED") window.dispatchEvent(new Event(VAULT_LOCKED_EVENT));
+    if (error.code === "REAUTH_REQUIRED") window.dispatchEvent(new Event(REAUTH_REQUIRED_EVENT));
+  }
+  return error;
 }
 
 let csrfToken = "";
@@ -45,12 +72,10 @@ export function hasVaultAccessToken() {
   return Boolean(vaultAccessToken);
 }
 
-export async function api<T>(
-  path: string,
-  init: RequestInit & { revision?: number } = {},
-): Promise<T> {
-  if (isTauri()) {
-    const method = (init.method ?? "GET").toUpperCase();
+export async function api<T>(path: string, init: RequestInit & { revision?: number } = {}): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const desktop = isTauri();
+  if (desktop) {
     const signal = init.signal ?? undefined;
     if (method === "GET") {
       const command = desktopReadCommands.get(path);
@@ -62,53 +87,54 @@ export async function api<T>(
         return invokeDesktop<T>("library_detail", { library: name, id: Number(target) }, signal);
       }
       const history = /^\/api\/scripts\/(\d+)\/versions\/(\d+)$/.exec(path);
-      if (history) return invokeDesktop<T>("script_version", { id: Number(history[1]), version: Number(history[2]) }, signal);
+      if (history)
+        return invokeDesktop<T>("script_version", { id: Number(history[1]), version: Number(history[2]) }, signal);
     } else if (method === "POST") {
       const view = /^\/api\/scripts\/(\d+)\/view$/.exec(path);
       if (view) return invokeDesktop<T>("script_record_view", { id: Number(view[1]), csrfToken });
     }
   }
 
-  if (isTauri() && (window as Window & { __DBA_NATIVE__?: boolean }).__DBA_NATIVE__) {
+  if (desktop && (window as Window & { __DBA_NATIVE__?: boolean }).__DBA_NATIVE__) {
     const headers = new Headers(init.headers);
     let body: unknown;
     if (init.body !== undefined) {
       if (typeof init.body !== "string") throw new Error("本机接口需要 JSON 请求。");
       body = JSON.parse(init.body);
     }
-    try {
-      return await invokeDesktop<T>("native_request", {
-        path, method: (init.method ?? "GET").toUpperCase(), body: body ?? null,
-        revision: init.revision ?? null, csrfToken,
+    return invokeDesktop<T>(
+      "native_request",
+      {
+        path,
+        method,
+        body: body ?? null,
+        revision: init.revision ?? null,
+        csrfToken,
         vaultToken: headers.get("X-DBA-Vault-Token") ?? vaultAccessToken,
-      }, init.signal ?? undefined);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 403 && error.message === "Vault unlock required") window.dispatchEvent(new Event(VAULT_LOCKED_EVENT));
-      throw error;
-    }
+      },
+      init.signal ?? undefined,
+    );
   }
 
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
+  if (!desktop && path.startsWith("/api/") && document.querySelector('meta[name="dba-browser"]')) {
+    const token = sessionStorage.getItem("dba-desktop-token");
+    if (token) headers.set("X-DBA-Desktop-Token", token);
+  }
   if (init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  if (csrfToken && !["GET", "HEAD", "OPTIONS"].includes((init.method ?? "GET").toUpperCase())) {
+  if (csrfToken && !["GET", "HEAD", "OPTIONS"].includes(method)) {
     headers.set("X-CSRF-Token", csrfToken);
   }
   if (init.revision !== undefined) headers.set("If-Match", String(init.revision));
-  if (vaultAccessToken && path.startsWith("/api/vault/") && !headers.has("X-DBA-Vault-Token")) headers.set("X-DBA-Vault-Token", vaultAccessToken);
+  if (vaultAccessToken && path.startsWith("/api/vault/") && !headers.has("X-DBA-Vault-Token"))
+    headers.set("X-DBA-Vault-Token", vaultAccessToken);
   const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as ApiErrorBody;
-    // Other 403s (CSRF, directory permissions) must not invalidate the grant.
-    if (response.status === 403 && (body.error?.message ?? body.detail) === "Recent password verification required" && typeof window !== "undefined") {
-      window.dispatchEvent(new Event(REAUTH_REQUIRED_EVENT));
-    }
-    if (response.status === 403 && (body.error?.message ?? body.detail) === "Vault unlock required") {
-      window.dispatchEvent(new Event(VAULT_LOCKED_EVENT));
-    }
-    throw new ApiError(
+    throw requestError(
       response.status,
       body.error?.code ?? "REQUEST_FAILED",
       body.error?.message ?? body.detail ?? `HTTP ${response.status}`,
@@ -126,7 +152,6 @@ export function jsonBody(value: unknown): string {
 export type Session = {
   authenticated: boolean;
   setup_required: boolean;
-  desktop?: boolean;
   vault_password_only?: boolean;
   manual_login_available?: boolean;
   csrf_token?: string;
@@ -155,8 +180,12 @@ async function invokeDesktop<T>(command: string, args: Record<string, unknown>, 
     return result;
   } catch (reason) {
     signal?.throwIfAborted();
-    const error = reason as Partial<{ status: number; message: string }> | null;
-    throw new ApiError(error?.status ?? 500, "DESKTOP_REQUEST_FAILED", error?.message ?? "读取或保存本机数据失败，请重试。");
+    const error = reason as Partial<{ status: number; code: string; message: string }> | null;
+    throw requestError(
+      error?.status ?? 500,
+      error?.code ?? "DESKTOP_REQUEST_FAILED",
+      error?.message ?? "读取或保存本机数据失败，请重试。",
+    );
   }
 }
 
@@ -170,7 +199,11 @@ function nativeEntity(path: string) {
   return null;
 }
 
-function invokeEntity<T>(module: NonNullable<ReturnType<typeof nativeEntity>>, action: string, args: Record<string, unknown>) {
+function invokeEntity<T>(
+  module: NonNullable<ReturnType<typeof nativeEntity>>,
+  action: string,
+  args: Record<string, unknown>,
+) {
   if (module === "scripts" || module === "articles") {
     return invokeDesktop<T>(`library_${action}`, { library: module, ...args });
   }
@@ -189,7 +222,7 @@ async function sessionStatus(signal?: AbortSignal): Promise<Session> {
     await api<void>("/api/auth/desktop", { method: "POST", headers: { "X-DBA-Desktop-Token": desktopToken }, signal });
     session = await api<Session>("/api/auth/status", { signal });
   }
-  return desktopToken ? { ...session, desktop: true } : session;
+  return session;
 }
 
 export const authApi = {
@@ -206,35 +239,85 @@ export const authApi = {
 };
 
 export const entityApi = {
-  list: <T extends Entity>(path: string, page: number, keyword: string, filters: Record<string, string> = {}, pageSize = 20, signal?: AbortSignal) => {
+  list: <T extends Entity>(
+    path: string,
+    page: number,
+    keyword: string,
+    filters: Record<string, string> = {},
+    pageSize = 20,
+    signal?: AbortSignal,
+  ) => {
     const module = nativeEntity(path);
     if (module === "tasks") {
-      return invokeDesktop<Page<T>>("tasks_list", {
-        filter: { page, pageSize, keyword, status: filters.status ?? "", priority: filters.priority ?? "",
-          archived: filters.archived === "1", overdue: filters.overdue === "1" },
-      }, signal);
+      return invokeDesktop<Page<T>>(
+        "tasks_list",
+        {
+          filter: {
+            page,
+            pageSize,
+            keyword,
+            status: filters.status ?? "",
+            priority: filters.priority ?? "",
+            archived: filters.archived === "1",
+            overdue: filters.overdue === "1",
+          },
+        },
+        signal,
+      );
     }
     if (module === "resources") {
-      return invokeDesktop<Page<T>>("resources_list", {
-        filter: { page, pageSize, keyword, kind: filters.kind ?? "", category: filters.category ?? "",
-          tag: filters.tag ?? "", wbDb: filters.wb_db ?? "", favoriteOnly: filters.favorite_only === "1" },
-      }, signal);
+      return invokeDesktop<Page<T>>(
+        "resources_list",
+        {
+          filter: {
+            page,
+            pageSize,
+            keyword,
+            kind: filters.kind ?? "",
+            category: filters.category ?? "",
+            tag: filters.tag ?? "",
+            wbDb: filters.wb_db ?? "",
+            favoriteOnly: filters.favorite_only === "1",
+          },
+        },
+        signal,
+      );
     }
     if (module === "scripts" || module === "articles") {
       const scripts = module === "scripts";
-      return invokeDesktop<Page<T>>("library_list", {
-        library: module,
-        filter: { page, pageSize, keyword, database: filters[scripts ? "db_type" : "wb_db"] ?? "",
-          category: filters[scripts ? "wb_type" : "category"] ?? "", tag: filters.tag ?? "",
-          favoriteOnly: filters.favorite_only === "1", locateId: filters.locate_id ? Number(filters.locate_id) : null,
-          autoPin: scripts && filters.auto_pin === "1" },
-      }, signal);
+      return invokeDesktop<Page<T>>(
+        "library_list",
+        {
+          library: module,
+          filter: {
+            page,
+            pageSize,
+            keyword,
+            database: filters[scripts ? "db_type" : "wb_db"] ?? "",
+            category: filters[scripts ? "wb_type" : "category"] ?? "",
+            tag: filters.tag ?? "",
+            favoriteOnly: filters.favorite_only === "1",
+            locateId: filters.locate_id ? Number(filters.locate_id) : null,
+            autoPin: scripts && filters.auto_pin === "1",
+          },
+        },
+        signal,
+      );
     }
     if (module === "customers") {
-      return invokeDesktop<Page<T>>("customers_list", {
-        filter: { page, pageSize, keyword, status: filters.status ?? "",
-          locateId: filters.locate_id ? Number(filters.locate_id) : null },
-      }, signal);
+      return invokeDesktop<Page<T>>(
+        "customers_list",
+        {
+          filter: {
+            page,
+            pageSize,
+            keyword,
+            status: filters.status ?? "",
+            locateId: filters.locate_id ? Number(filters.locate_id) : null,
+          },
+        },
+        signal,
+      );
     }
     const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
     if (keyword) params.set("keyword", keyword);
@@ -247,17 +330,20 @@ export const entityApi = {
   },
   create: <T extends Entity>(path: string, body: Record<string, unknown>) => {
     const module = nativeEntity(path);
-    return module ? invokeEntity<T>(module, "create", { input: body, csrfToken })
+    return module
+      ? invokeEntity<T>(module, "create", { input: body, csrfToken })
       : api<T>(path, { method: "POST", body: jsonBody(body) });
   },
   update: <T extends Entity>(path: string, id: number, revision: number, body: Record<string, unknown>) => {
     const module = nativeEntity(path);
-    return module ? invokeEntity<T>(module, "update", { id, revision, input: body, csrfToken })
+    return module
+      ? invokeEntity<T>(module, "update", { id, revision, input: body, csrfToken })
       : api<T>(`${path}${id}`, { method: "PUT", revision, body: jsonBody(body) });
   },
   remove: (path: string, id: number, revision: number) => {
     const module = nativeEntity(path);
-    return module ? invokeEntity<void>(module, "delete", { id, revision, csrfToken }).then(() => ({ ok: true }))
+    return module
+      ? invokeEntity<void>(module, "delete", { id, revision, csrfToken }).then(() => ({ ok: true }))
       : api<{ ok: boolean }>(`${path}${id}`, { method: "DELETE", revision });
   },
 };
