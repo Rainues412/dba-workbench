@@ -89,7 +89,7 @@ describe("customer project directory", () => {
     expect(projectName).toHaveValue("");
     fireEvent.change(projectName, { target: { value: "项目 10" } });
     expect(projectName).toHaveFocus();
-    fireEvent.change(project.getByLabelText("项目群聊平台"), { target: { value: "微信" } });
+    fireEvent.change(project.getByRole("combobox", { name: "项目群聊平台" }), { target: { value: "微信" } });
     fireEvent.click(project.getByRole("button", { name: "添加项目负责人" }));
     fireEvent.change(project.getByLabelText("负责人姓名"), { target: { value: "赵五" } });
     fireEvent.change(project.getByLabelText("职责标签"), { target: { value: "巡检交付" } });

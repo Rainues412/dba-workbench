@@ -1,3 +1,4 @@
+import { useCombobox } from "downshift";
 import {
   useEffect,
   useId,
@@ -10,7 +11,7 @@ import {
   type SetStateAction,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, ChevronRight, MessageSquare, Plus, SquarePen, Trash2, Users, X } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, MessageSquare, Plus, SquarePen, Trash2, Users, X } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { ApiError, entityApi, type Entity } from "../api/client";
 import { usePreference } from "../preferences";
@@ -600,7 +601,6 @@ function CustomerProjectEditForm({
   const [draft, setDraft] = useState(() => makeCustomerDraft(item));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const platformOptions = useId();
   const contactOptions = useId();
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -636,13 +636,11 @@ function CustomerProjectEditForm({
         <CustomerFieldOptions
           item={item}
           owners={draft.owners}
-          platformOptions={platformOptions}
           contactOptions={contactOptions}
         />
         <fieldset className="customer-field-group" aria-label="项目信息">
           <ProjectFields
             project={draft.projects[index]}
-            platformOptions={platformOptions}
             contactOptions={contactOptions}
             nameInput={nameInput}
             onChange={(change) =>
@@ -691,7 +689,6 @@ export function CustomerFields({
   draft: Draft;
   setDraft: Dispatch<SetStateAction<Draft>>;
 }) {
-  const platformOptions = useId();
   const contactOptions = useId();
   const [addedProjectKey, setAddedProjectKey] = useState<string | null>(null);
   const addedProjectName = useRef<HTMLInputElement>(null);
@@ -717,7 +714,6 @@ export function CustomerFields({
       <CustomerFieldOptions
         item={item}
         owners={draft.owners}
-        platformOptions={platformOptions}
         contactOptions={contactOptions}
       />
       <fieldset className="customer-field-group full">
@@ -738,7 +734,6 @@ export function CustomerFields({
           <ChatFields
             chat={draft.chat}
             scope="客户"
-            options={platformOptions}
             onChange={(chat) => setDraft((current) => ({ ...current, chat }))}
           />
         </div>
@@ -763,7 +758,6 @@ export function CustomerFields({
             <legend>项目 {index + 1}</legend>
             <ProjectFields
               project={project}
-              platformOptions={platformOptions}
               contactOptions={contactOptions}
               nameInput={project.key === addedProjectKey ? addedProjectName : undefined}
               onChange={(change) => updateProject(project.key, change)}
@@ -798,23 +792,16 @@ export function CustomerFields({
 function CustomerFieldOptions({
   item,
   owners,
-  platformOptions,
   contactOptions,
 }: {
   item?: Entity;
   owners: Owner[];
-  platformOptions: string;
   contactOptions: string;
 }) {
   const contacts = (item?.contacts ?? []) as { name: string }[];
   const names = new Set([...contacts, ...owners].map(({ name }) => name).filter((name) => name.trim()));
   return (
     <>
-      <datalist id={platformOptions}>
-        {[...chatPlatformTones.keys()].map((platform) => (
-          <option key={platform} value={platform} />
-        ))}
-      </datalist>
       <datalist id={contactOptions}>
         {[...names].map((name) => (
           <option key={name} value={name} />
@@ -826,14 +813,12 @@ function CustomerFieldOptions({
 
 function ProjectFields({
   project,
-  platformOptions,
   contactOptions,
   nameInput,
   nameAction,
   onChange,
 }: {
   project: DraftProject;
-  platformOptions: string;
   contactOptions: string;
   nameInput?: RefObject<HTMLInputElement | null>;
   nameAction?: React.ReactNode;
@@ -858,7 +843,6 @@ function ProjectFields({
         <ChatFields
           chat={project.chat}
           scope="项目"
-          options={platformOptions}
           onChange={(chat) => onChange({ chat })}
         />
       </div>
@@ -872,32 +856,48 @@ function ProjectFields({
   );
 }
 
+const platforms = [...chatPlatformTones.keys()];
+
 function ChatFields({
   chat,
   scope,
-  options,
   onChange,
 }: {
   chat: Chat;
   scope: string;
-  options: string;
   onChange: (chat: Chat) => void;
 }) {
+  const { isOpen, highlightedIndex, getLabelProps, getInputProps, getToggleButtonProps, getMenuProps, getItemProps } = useCombobox({
+    items: platforms,
+    inputValue: chat.platform,
+    onInputValueChange: ({ inputValue }) => onChange({ ...chat, platform: inputValue }),
+    stateReducer: (_, { type, changes }) =>
+      type === useCombobox.stateChangeTypes.InputChange
+        ? { ...changes, selectedItem: null, isOpen: false, highlightedIndex: -1 }
+        : changes,
+  });
   return (
     <>
       <label>
         {scope}群聊名
         <input value={chat.name} onChange={(event) => onChange({ ...chat, name: event.target.value })} />
       </label>
-      <label>
-        {scope}群聊平台
-        <input
-          list={options}
-          value={chat.platform}
-          placeholder="钉钉 / 企业微信 / 微信"
-          onChange={(event) => onChange({ ...chat, platform: event.target.value })}
-        />
-      </label>
+      <div className="platform-field">
+        <label {...getLabelProps()}>{scope}群聊平台</label>
+        <div className="platform-control">
+          <input {...getInputProps({ placeholder: "钉钉 / 企业微信 / 微信" })} />
+          <button {...getToggleButtonProps({ type: "button", "aria-label": `选择${scope}群聊平台` })} className="icon-button">
+            <ChevronDown size={17} aria-hidden="true" />
+          </button>
+        </div>
+        <ul {...getMenuProps()} className="platform-menu" hidden={!isOpen}>
+          {isOpen && platforms.map((item, index) => (
+            <li key={item} {...getItemProps({ item, index })} className={highlightedIndex === index ? "is-highlighted" : undefined}>
+              {item}
+            </li>
+          ))}
+        </ul>
+      </div>
     </>
   );
 }
