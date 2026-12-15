@@ -507,7 +507,13 @@ def test_classification_filters_and_page_jump(
             database.fill("自定义")
             dialog.get_by_role("button", name="选择数据库").click()
             dialog.get_by_role("option", name="MySQL", exact=True).click()
-            assert database.input_value() == "MySQL"
+            expect(database).to_have_value("MySQL")
+            database.press("ArrowLeft")
+            database.press("Backspace")
+            expect(database).to_have_value("MySL")
+            dialog.get_by_role("button", name="选择数据库").click()
+            dialog.get_by_role("option", name="MySQL", exact=True).click()
+            expect(database).to_have_value("MySQL")
             database.fill("自定义数据库")
             assert database.input_value() == "自定义数据库"
             if category_label:

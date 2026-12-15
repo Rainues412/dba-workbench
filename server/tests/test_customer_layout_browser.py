@@ -82,6 +82,26 @@ def test_customer_directory_responsive_and_multi_owner_edit(live_server, tmp_pat
             dialog.get_by_role("button", name="删除群聊 2").click()
             expect(dialog.get_by_label("客户群聊名", exact=True).last).to_have_value("运维二群")
             owner = dialog.get_by_role("combobox", name="负责人姓名")
+            assert owner.evaluate(font)[:2] == ["15px", "400"]
+            owner.fill("王明")
+            owner.press("ArrowLeft")
+            page.keyboard.insert_text("小")
+            expect(owner).to_have_value("王小明")
+            assert owner.evaluate("input => input.selectionStart") == 2
+            owner.press("Backspace")
+            expect(owner).to_have_value("王明")
+            owner.press("Control+a")
+            owner.press("Backspace")
+            expect(owner).to_have_value("")
+            ime = page.context.new_cdp_session(page)
+            for syllable in ["l", "li", "lin"]:
+                ime.send("Input.imeSetComposition", {
+                    "text": syllable, "selectionStart": len(syllable), "selectionEnd": len(syllable),
+                })
+                expect(owner).to_have_value(syllable)
+            ime.send("Input.insertText", {"text": "林"})
+            ime.detach()
+            expect(owner).to_have_value("林")
             owner.fill("其他人")
             dialog.get_by_role("button", name="选择负责人姓名").click()
             dialog.get_by_role("option", name="统一负责人甲").click()

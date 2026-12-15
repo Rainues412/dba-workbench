@@ -16,13 +16,18 @@ type Props = {
 
 export function ChoiceInput({ label, options, value, defaultValue = "", onChange, ...input }: Props) {
   const [local, setLocal] = useState(defaultValue);
+  // React needs the typed value during the input event to retain the caret and IME composition.
+  function update(next: string) {
+    if (value === undefined) setLocal(next);
+    onChange?.(next);
+  }
+
   const { isOpen, highlightedIndex, getLabelProps, getInputProps, getToggleButtonProps, getMenuProps, getItemProps } =
     useCombobox({
       items: options,
       inputValue: value ?? local,
-      onInputValueChange: ({ inputValue }) => {
-        if (value === undefined) setLocal(inputValue);
-        onChange?.(inputValue);
+      onSelectedItemChange: ({ selectedItem }) => {
+        if (selectedItem != null) update(selectedItem);
       },
       stateReducer: (_, { type, changes }) =>
         type === useCombobox.stateChangeTypes.InputChange
@@ -33,7 +38,7 @@ export function ChoiceInput({ label, options, value, defaultValue = "", onChange
     <div className="choice-field">
       <label {...getLabelProps()}>{label}</label>
       <div className="choice-control">
-        <input {...getInputProps(input)} />
+        <input {...getInputProps({ ...input, onChange: (event) => update(event.currentTarget.value) })} />
         {options.length > 0 && (
           <button {...getToggleButtonProps({ type: "button", "aria-label": `选择${label}` })} className="icon-button">
             <ChevronDown size={17} aria-hidden="true" />

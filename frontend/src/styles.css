@@ -4508,6 +4508,17 @@ input[type="checkbox"] {
   padding: var(--customer-modal-padding);
   overflow: hidden;
 }
+.customer-modal label {
+  font-family: "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+}
+.customer-modal :is(input, select, textarea, .choice-menu) {
+  font: 400 15px/20px "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+}
+.customer-modal :is(input, select, textarea):focus-visible {
+  outline: 2px solid transparent;
+}
 .customer-modal > .modal-header {
   flex: 0 0 auto;
   margin-bottom: 0;
