@@ -1,7 +1,3 @@
-import sys
-
-import pytest
-
 from backend.database import get_db_ctx
 
 
@@ -66,7 +62,6 @@ def test_locate_customer_uses_filtered_order_without_changing_totals(client):
     assert [row["id"] for row in result["items"]] == [records[1]["id"], records[3]["id"]]
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows Chinese collation")
 def test_chinese_customer_names_and_location(client):
     rows = [create_customer(client, name) for name in ["万", "中", "交", "北", "安10", "安2"]]
     create_customer(client, "阿", "已结束")
@@ -74,3 +69,12 @@ def test_chinese_customer_names_and_location(client):
     assert [row["name"] for row in result["items"]] == ["安2", "安10", "北", "交", "万", "中", "阿"]
     page = client.get("/api/customers/", params={"page_size": 2, "locate_id": rows[0]["id"]}).json()
     assert page["page"] == 3 and page["items"][0]["name"] == "万"
+
+def test_polyphonic_names_before_pagination_and_location(client):
+    names = ["北京", "长宁国际SCIS", "长沙", "重庆天极", "厦门", "应帆", "重工", "中合"]
+    rows = {name: create_customer(client, name) for name in reversed(names)}
+    create_customer(client, "安", "已暂停")
+    pages = [client.get("/api/customers/", params={"page_size": 3, "page": n}).json() for n in (1, 2, 3)]
+    assert [row["name"] for page in pages for row in page["items"]] == names + ["安"]
+    located = client.get("/api/customers/", params={"page_size": 3, "locate_id": rows["重庆天极"]["id"]}).json()
+    assert located["page"] == 2 and located["items"][0]["name"] == "重庆天极"

@@ -104,40 +104,52 @@ pub struct Filter {
     locate_id: Option<i64>,
 }
 
-#[cfg(windows)]
-fn compare_customer_names(left: &str, right: &str) -> std::cmp::Ordering {
-    use windows_sys::Win32::Globalization::{
-        CompareStringEx, CSTR_EQUAL, NORM_IGNORECASE, SORT_DIGITSASNUMBERS,
-    };
-    let a: Vec<_> = left.trim().encode_utf16().collect();
-    let b: Vec<_> = right.trim().encode_utf16().collect();
-    if a.is_empty() || b.is_empty() {
-        return a.len().cmp(&b.len());
-    }
-    // Both UTF-16 buffers live through the call and use explicit code-unit counts.
-    let result = unsafe {
-        CompareStringEx(
-            windows_sys::core::w!("zh-CN"),
-            NORM_IGNORECASE | SORT_DIGITSASNUMBERS,
-            a.as_ptr(),
-            a.len() as i32,
-            b.as_ptr(),
-            b.len() as i32,
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-        )
-    };
-    if result == 0 {
-        a.cmp(&b)
-    } else {
-        result.cmp(&CSTR_EQUAL)
-    }
-}
+// Build the key once per row, before LIMIT/OFFSET and project location.
+fn customer_name_key(name: &str) -> String {
+    use std::{collections::HashMap, sync::LazyLock};
+    type Readings = HashMap<char, Vec<(&'static str, &'static str)>>;
+    static READINGS: LazyLock<Readings> = LazyLock::new(|| {
+        let mut index = Readings::new();
+        for line in include_str!("../../server/backend/pinyin/readings.txt").lines() {
+            let (reading, words) = line.split_once('\t').unwrap();
+            for word in words.split_whitespace() {
+                index
+                    .entry(word.chars().next().unwrap())
+                    .or_default()
+                    .push((word, reading));
+            }
+        }
+        for candidates in index.values_mut() {
+            candidates.sort_by_key(|(word, _)| std::cmp::Reverse(word.len()));
+        }
+        index
+    });
 
-#[cfg(not(windows))]
-fn compare_customer_names(left: &str, right: &str) -> std::cmp::Ordering {
-    left.trim().to_lowercase().cmp(&right.trim().to_lowercase())
+    let mut rest = name.trim();
+    let mut key = String::new();
+    while let Some(first) = rest.chars().next() {
+        if first.is_ascii_digit() {
+            let end = rest.bytes().take_while(u8::is_ascii_digit).count();
+            let digits = rest[..end].trim_start_matches('0');
+            key.push_str(&format!("0{:010}{digits}", digits.len()));
+            rest = &rest[end..];
+        } else if let Some(&(word, reading)) = READINGS
+            .get(&first)
+            .and_then(|terms| terms.iter().find(|(word, _)| rest.starts_with(*word)))
+        {
+            // Keep Latin names first and compare complete syllables (jia before jiao).
+            for syllable in reading.split_whitespace() {
+                key.push('~');
+                key.push_str(syllable);
+                key.push(' ');
+            }
+            rest = &rest[word.len()..];
+        } else {
+            key.extend(first.to_lowercase());
+            rest = &rest[first.len_utf8()..];
+        }
+    }
+    key
 }
 
 fn list(conn: &Connection, filter: Filter) -> Result<Value> {
@@ -148,8 +160,13 @@ fn list(conn: &Connection, filter: Filter) -> Result<Value> {
         SELECT 1 FROM {PROJECT_ROWS} WHERE title_matches({PROJECT_NAME}, ?1)
     )) AND (?2 = '' OR c.status = ?2)"
     );
-    conn.create_collation("CUSTOMER_NAME", compare_customer_names)?;
-    let order = "CASE c.status WHEN '活跃' THEN 0 WHEN '进行中' THEN 1 WHEN '已暂停' THEN 2 WHEN '已结束' THEN 3 ELSE 4 END, c.name COLLATE CUSTOMER_NAME ASC, c.id DESC";
+    conn.create_scalar_function(
+        "customer_name_key",
+        1,
+        rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(customer_name_key(ctx.get_raw(0).as_str()?)),
+    )?;
+    let order = "CASE c.status WHEN '活跃' THEN 0 WHEN '进行中' THEN 1 WHEN '已暂停' THEN 2 WHEN '已结束' THEN 3 ELSE 4 END, customer_name_key(c.name) ASC, c.id DESC";
     let page_size = filter.page_size.clamp(1, 200);
     let mut page = filter.page.max(1);
     let total: i64 = conn.query_row(
@@ -437,7 +454,6 @@ fn customer_status_order_and_location() {
     let located = list(&conn, filter(2, Some(2))).unwrap();
     assert_eq!(located["page"], 2);
     assert_eq!(located["items"][1]["id"], 2);
-    #[cfg(windows)]
     {
         conn.execute_batch(
             "DELETE FROM customers;
@@ -463,6 +479,36 @@ fn customer_status_order_and_location() {
         let found = list(&conn, filter(4, Some(1))).unwrap();
         assert_eq!(found["page"], 3);
         assert_eq!(found["items"][1]["name"], "万");
+        conn.execute_batch(
+            "DELETE FROM customers;
+            INSERT INTO customers(name, status) VALUES
+            ('应帆','活跃'), ('中合','活跃'), ('重庆天极','活跃'), ('长宁国际SCIS','活跃'),
+            ('重工','活跃'), ('长沙','活跃'), ('北京','活跃'), ('安','已结束');",
+        )
+        .unwrap();
+        let sorted = list(&conn, filter(8, None)).unwrap();
+        let names: Vec<_> = sorted["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "北京",
+                "长宁国际SCIS",
+                "长沙",
+                "重庆天极",
+                "应帆",
+                "重工",
+                "中合",
+                "安"
+            ]
+        );
+        let found = list(&conn, filter(2, Some(3))).unwrap();
+        assert_eq!(found["page"], 2);
+        assert_eq!(found["items"][1]["name"], "重庆天极");
     }
 }
 
