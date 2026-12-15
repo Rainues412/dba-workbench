@@ -47,7 +47,7 @@
   --shadow-sm: 0 1px 2px rgb(15 23 42 / 4%), 0 4px 14px rgb(15 23 42 / 4%);
   --shadow: 0 1px 3px rgb(15 23 42 / 4%), 0 14px 35px rgb(15 23 42 / 7%);
   --shadow-lg: 0 28px 80px rgb(15 23 42 / 22%);
-  font-family: Inter, "Segoe UI Variable", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   background: var(--bg);
   color: var(--text);
 }
@@ -864,6 +864,21 @@ select {
     box-shadow 0.15s ease,
     background 0.15s ease;
 }
+input:where(:not([type="checkbox"], [type="radio"], [type="file"])),
+textarea,
+select,
+.choice-menu,
+.vault-category-menu {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 20px;
+}
+/* Keep the focus border and shadow, with a fallback outline for forced colors. */
+input:where(:not([type="checkbox"], [type="radio"], [type="file"])):focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid transparent;
+}
 input::placeholder,
 textarea::placeholder {
   color: var(--muted-soft);
@@ -884,11 +899,8 @@ label {
   display: grid;
   gap: 0.4rem;
   color: var(--muted);
-}
-label,
-.choice-control > input {
-  font-size: 0.78rem;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 500;
 }
 textarea {
   resize: vertical;
@@ -2161,8 +2173,6 @@ body:has(.desktop-shell) .profile-dialog {
   border-radius: 5px;
   color: var(--profile-text);
   background: var(--profile-field-bg);
-  font-size: 0.75rem;
-  font-weight: 400;
 }
 .profile-dialog :is(input, textarea)::placeholder {
   color: var(--profile-muted);
@@ -2170,10 +2180,6 @@ body:has(.desktop-shell) .profile-dialog {
 .profile-dialog :is(input, textarea):focus {
   border-color: var(--profile-accent-line);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--profile-accent) 15%, transparent);
-}
-.profile-dialog :is(input, textarea):focus-visible {
-  outline: 1px solid var(--profile-accent-line);
-  outline-offset: 1px;
 }
 .profile-dialog textarea {
   min-height: 60px;
@@ -2402,8 +2408,7 @@ body:has(.desktop-shell) .profile-dialog {
   min-height: 32px;
   padding: 0.25rem 0.4rem;
   border-radius: 7px;
-  font-size: 0.8rem;
-  font-weight: 650;
+  font-size: 14px;
 }
 .workbench-calendar .react-datepicker__day-names {
   margin-bottom: 0.1rem;
@@ -3584,7 +3589,7 @@ body:has(.desktop-shell) .profile-dialog {
 }
 .task-filters select {
   background: var(--surface);
-  font-size: 0.75rem;
+  font-size: 14px;
 }
 .task-toolbar .result-count {
   margin-left: auto;
@@ -4508,16 +4513,8 @@ input[type="checkbox"] {
   padding: var(--customer-modal-padding);
   overflow: hidden;
 }
-.customer-modal label {
-  font-family: "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
-  font-size: 13px;
-  font-weight: 500;
-}
-.customer-modal :is(input, select, textarea, .choice-menu) {
-  font: 400 15px/20px "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
-}
-.customer-modal :is(input, select, textarea):focus-visible {
-  outline: 2px solid transparent;
+.customer-modal textarea {
+  line-height: 20px;
 }
 .customer-modal > .modal-header {
   flex: 0 0 auto;

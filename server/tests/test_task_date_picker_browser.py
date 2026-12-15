@@ -25,6 +25,10 @@ def test_task_date_picker_layout_keyboard_and_save(live_server, tmp_path):
             calendar = page.get_by_role("dialog", name="选择日期", exact=True)
             deadline = editor.get_by_label("截止日期", exact=True)
             expect(deadline).to_have_value("2026-11-19")
+            for control in editor.locator("input:visible, select:visible, textarea:visible").all():
+                assert control.evaluate("el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontWeight]") == [
+                    "15px", "400",
+                ]
 
             for width, height, theme in [(1440, 900, "light"), (1440, 700, "dark"), (390, 740, "light"), (320, 568, "dark")]:
                 page.set_viewport_size({"width": width, "height": height})

@@ -13,7 +13,8 @@ export function InputProtection({ children }: { children: ReactNode }) {
       if (composing && ["Enter", "ArrowUp", "ArrowDown", "Escape"].includes(event.key)) {
         event.stopPropagation();
       } else if (event.key === "Enter" && state && performance.now() - state.ended < 500) {
-        event.preventDefault();
+        // Multiline editors need the native newline immediately after committing Chinese text.
+        if (!(event.target instanceof HTMLTextAreaElement)) event.preventDefault();
         event.stopPropagation();
       }
     }}

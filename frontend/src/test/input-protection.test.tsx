@@ -25,6 +25,16 @@ it("lets IME select candidates, blocks shortcuts, and releases Enter after 500ms
   expect(shortcut).toHaveBeenCalledTimes(1);
 });
 
+it("allows a newline after composition without triggering a parent shortcut", () => {
+  const shortcut = vi.fn();
+  render(<InputProtection><form onKeyDown={shortcut}><textarea aria-label="正文" /></form></InputProtection>);
+  const editor = screen.getByLabelText("正文");
+  fireEvent.compositionStart(editor);
+  fireEvent.compositionEnd(editor);
+  expect(fireEvent.keyDown(editor, { key: "Enter" })).toBe(true);
+  expect(shortcut).not.toHaveBeenCalled();
+});
+
 it("blocks composing form submissions without blocking a later explicit save", () => {
   const submit = vi.fn((event) => event.preventDefault());
   render(<InputProtection><form onSubmit={submit}><input aria-label="名称" /><button>保存</button></form></InputProtection>);

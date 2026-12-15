@@ -56,6 +56,26 @@ def test_vault_category_suggestions_and_free_entry(live_server, tmp_path):
             expect(editor.get_by_role("option")).to_have_text(["个人", "工作"])
             editor.get_by_role("option", name="个人", exact=True).click()
             expect(category).to_have_value("个人")
+            category.fill("")
+            ime = page.context.new_cdp_session(page)
+            for syllable in ["g", "go", "gong"]:
+                ime.send("Input.imeSetComposition", {
+                    "text": syllable, "selectionStart": len(syllable), "selectionEnd": len(syllable),
+                })
+                expect(category).to_have_value(syllable)
+            ime.send("Input.insertText", {"text": "工"})
+            ime.detach()
+            page.keyboard.insert_text("组")
+            category.press("ArrowLeft")
+            page.keyboard.insert_text("作")
+            expect(category).to_have_value("工作组")
+            assert category.evaluate("input => input.selectionStart") == 2
+            category.press("Backspace")
+            expect(category).to_have_value("工组")
+            editor.get_by_role("button", name="选择已有分类", exact=True).click()
+            expect(editor.get_by_role("option")).to_have_text(["个人", "工作"])
+            editor.get_by_role("option", name="个人", exact=True).click()
+            expect(category).to_have_value("个人")
             category.fill("测试新分类")
             expect(editor.get_by_text("无匹配分类，可直接输入新分类", exact=True)).to_be_visible()
             editor.get_by_role("button", name="保存", exact=True).click()
@@ -75,8 +95,6 @@ def test_vault_category_suggestions_and_free_entry(live_server, tmp_path):
                 page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
                 category.focus()
                 expect(category).to_be_focused()
-                if category.get_attribute("aria-expanded") == "true":
-                    editor.get_by_role("button", name="选择已有分类", exact=True).click()
                 editor.get_by_role("button", name="选择已有分类", exact=True).click()
                 expect(editor.get_by_role("option")).to_have_count(2)
                 menu_bounds = editor.get_by_role("listbox").bounding_box()
@@ -85,6 +103,8 @@ def test_vault_category_suggestions_and_free_entry(live_server, tmp_path):
                 assert abs(menu_bounds["width"] - input_bounds["width"]) < 1
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 editor.screenshot(path=str(tmp_path / f"category-{width}-{theme}.png"))
+                category.press("Escape")
+                expect(category).to_have_attribute("aria-expanded", "false")
             editor.get_by_role("button", name="取消", exact=True).click()
         finally:
             browser.close()
