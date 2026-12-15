@@ -1,3 +1,4 @@
+import { ChoiceInput } from "./ChoiceInput";
 import { useConfirmation } from "./useConfirmation";
 import { getPriorityMeta } from "../taskPriority";
 import { FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -1207,6 +1208,10 @@ function FieldInput({ field, value }: { field: Field; value: unknown }) {
   const raw = value === null || value === undefined ? (field.defaultValue ?? "") : String(value);
   const initial = ["db_type", "wb_db"].includes(field.name) ? databaseName(String(raw)) : raw;
   const options = [...new Set([...(field.options ?? []), String(initial)])];
+  if (!field.type && field.options?.length) {
+    return <ChoiceInput name={field.name} label={field.label} options={field.options}
+      defaultValue={String(initial)} required={field.required} />;
+  }
   return (
     <label className={field.type === "textarea" ? "full" : undefined}>
       {field.label}
@@ -1238,23 +1243,8 @@ function FieldInput({ field, value }: { field: Field; value: unknown }) {
           ))}
         </select>
       ) : (
-        <>
-          <input
-            name={field.name}
-            aria-label={field.label}
-            type={field.type ?? "text"}
-            defaultValue={String(initial)}
-            required={field.required}
-            list={field.options?.length ? `field-${field.name}-options` : undefined}
-          />
-          {field.options?.length ? (
-            <datalist id={`field-${field.name}-options`}>
-              {field.options.map((option) => (
-                <option key={option} value={option} />
-              ))}
-            </datalist>
-          ) : null}
-        </>
+        <input name={field.name} aria-label={field.label} type={field.type ?? "text"}
+          defaultValue={String(initial)} required={field.required} />
       )}
     </label>
   );

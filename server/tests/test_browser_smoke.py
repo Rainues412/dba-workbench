@@ -502,7 +502,14 @@ def test_classification_filters_and_page_jump(
 
             page.get_by_role("button", name="新增", exact=True).click()
             dialog = page.get_by_role("dialog")
-            assert dialog.get_by_label("数据库", exact=True).input_value() == "Oracle"
+            database = dialog.get_by_role("combobox", name="数据库", exact=True)
+            assert database.input_value() == "Oracle"
+            database.fill("自定义")
+            dialog.get_by_role("button", name="选择数据库").click()
+            dialog.get_by_role("option", name="MySQL", exact=True).click()
+            assert database.input_value() == "MySQL"
+            database.fill("自定义数据库")
+            assert database.input_value() == "自定义数据库"
             if category_label:
                 label = "类型" if module == "scripts" else "分类"
                 assert dialog.get_by_label(label, exact=True).input_value() == category

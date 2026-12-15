@@ -71,6 +71,19 @@ def test_customer_directory_responsive_and_multi_owner_edit(live_server, tmp_pat
             platform.press("ArrowDown")
             dialog.get_by_role("option", name="企业微信", exact=True).click()
             expect(platform).to_have_value("企业微信")
+            add_chat = dialog.get_by_role("button", name="添加群聊")
+            add_chat.click()
+            add_chat.click()
+            dialog.get_by_label("客户群聊名", exact=True).last.fill("运维二群")
+            dialog.get_by_role("button", name="选择客户群聊平台").last.click()
+            dialog.get_by_role("option", name="微信", exact=True).click()
+            dialog.get_by_role("button", name="删除群聊 2").click()
+            expect(dialog.get_by_label("客户群聊名", exact=True).last).to_have_value("运维二群")
+            owner = dialog.get_by_role("combobox", name="负责人姓名")
+            owner.fill("其他人")
+            dialog.get_by_role("button", name="选择负责人姓名").click()
+            dialog.get_by_role("option", name="统一负责人甲").click()
+            expect(owner).to_have_value("统一负责人甲")
             expect(dialog.get_by_text("关联联系人", exact=True)).to_have_count(0)
             expect(dialog.get_by_text("关联任务", exact=True)).to_have_count(0)
             expect(dialog.get_by_text("历史沟通", exact=True)).to_have_count(0)
@@ -90,7 +103,14 @@ def test_customer_directory_responsive_and_multi_owner_edit(live_server, tmp_pat
                     project.get_by_role("combobox", name="项目群聊平台", exact=True).fill("钉钉")
                     for person, role in [("资源对接人", "资源开通"), ("技术对接人", "技术支持")]:
                         project.get_by_role("button", name="添加项目负责人").click()
-                        project.get_by_label("负责人姓名", exact=True).last.fill(person)
+                        person_input = project.get_by_role("combobox", name="负责人姓名").last
+                        if person == "资源对接人":
+                            person_input.fill("临时")
+                            project.get_by_role("button", name="选择负责人姓名").last.click()
+                            project.get_by_role("option", name=person).click()
+                            expect(person_input).to_have_value(person)
+                        else:
+                            person_input.fill(person)
                         project.get_by_label("职责标签", exact=True).last.fill(role)
             expect(save).to_be_in_viewport()
             save.click()
@@ -144,7 +164,7 @@ def test_customer_directory_responsive_and_multi_owner_edit(live_server, tmp_pat
                 expect(single.get_by_text("电鳗", exact=True)).to_be_visible()
                 assert single.locator(".table-wrap").evaluate("element => element.scrollWidth <= element.clientWidth + 1")
                 badges = page.locator(".customer-platform")
-                expect(badges).to_have_text(["企业微信", "钉钉", "飞书", "微信"])
+                expect(badges).to_have_text(["企业微信", "微信", "钉钉", "飞书", "微信"])
                 colors = badges.evaluate_all("badges => badges.map(badge => getComputedStyle(badge).backgroundColor)")
                 assert len(set(colors)) == 4 and "rgba(0, 0, 0, 0)" not in colors
                 role_badges = projects.first.locator(".customer-owner-role")
@@ -158,6 +178,7 @@ def test_customer_directory_responsive_and_multi_owner_edit(live_server, tmp_pat
                 page.screenshot(animations="disabled", path=str(tmp_path / f"customer-directory-{theme}-{width}.png"))
                 entry.get_by_role("button", name="查看/编辑", exact=True).click()
                 expect(dialog.get_by_label("客户名", exact=True)).to_have_value(name)
+                expect(dialog.get_by_label("客户群聊名", exact=True).last).to_have_value("运维二群")
                 assert dialog.evaluate("element => element.scrollWidth <= element.clientWidth + 1")
                 content = dialog.locator(".customer-edit-content")
                 assert content.evaluate("element => element.scrollHeight > element.clientHeight")
@@ -173,6 +194,7 @@ def test_customer_directory_responsive_and_multi_owner_edit(live_server, tmp_pat
                     page.screenshot(animations="disabled", path=str(tmp_path / "customer-editor-narrow.png"))
                 dialog.get_by_role("button", name="关闭", exact=True).click()
             saved = client.get(base).json()
+            assert saved["project_profile"]["additional_chats"] == [{"name": "运维二群", "platform": "微信"}]
             assert all(saved[field] == value for field, value in legacy.items())
             assert [contact["name"] for contact in saved["contacts"]] == ["资源对接人"]
             with get_db_ctx() as conn:

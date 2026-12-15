@@ -1,4 +1,4 @@
-import { useCombobox } from "downshift";
+import { ChoiceInput } from "./ChoiceInput";
 import {
   useEffect,
   useId,
@@ -11,7 +11,7 @@ import {
   type SetStateAction,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, ChevronDown, ChevronRight, MessageSquare, Plus, SquarePen, Trash2, Users, X } from "lucide-react";
+import { CheckCircle2, ChevronRight, MessageSquare, Plus, SquarePen, Trash2, Users, X } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { ApiError, entityApi, type Entity } from "../api/client";
 import { usePreference } from "../preferences";
@@ -21,10 +21,10 @@ import { ErrorState, LoadingState } from "./States";
 type Owner = { name: string; label: string };
 type Chat = { name: string; platform: string };
 type Project = { name: string; chat: Chat; owners: Owner[] };
-type Profile = { chat: Chat; owners: Owner[]; projects: Project[] };
+type Profile = { chat: Chat; additional_chats?: Chat[]; owners: Owner[]; projects: Project[] };
 type DraftOwner = Owner & { key: string };
 type DraftProject = Omit<Project, "owners"> & { key: string; owners: DraftOwner[] };
-type Draft = Omit<Profile, "owners" | "projects"> & { owners: DraftOwner[]; projects: DraftProject[] };
+type Draft = { chats: (Chat & { key: string })[]; owners: DraftOwner[]; projects: DraftProject[] };
 
 const PREVIEW_PROJECTS = 5;
 const customerStatusTones = new Map([
@@ -54,7 +54,7 @@ function readProfile(item: Entity): Profile {
 export function makeCustomerDraft(item?: Entity): Draft {
   const profile = item ? readProfile(item) : { chat: emptyChat(), owners: [], projects: [] };
   return {
-    ...profile,
+    chats: [profile.chat, ...(profile.additional_chats ?? [])].map((chat) => ({ ...chat, key: newKey() })),
     owners: profile.owners.map((owner) => ({ ...owner, key: newKey() })),
     projects: sortProjects(profile.projects).map((project) => ({
       ...project,
@@ -65,8 +65,10 @@ export function makeCustomerDraft(item?: Entity): Draft {
 }
 
 export function customerProfilePayload(draft: Draft): Profile {
+  const [chat = emptyChat(), ...additional] = draft.chats.filter(hasChat).map(({ name, platform }) => ({ name, platform }));
   return {
-    chat: draft.chat,
+    chat,
+    ...(additional.length ? { additional_chats: additional } : {}),
     owners: draft.owners.map(({ name, label }) => ({ name, label })),
     projects: sortProjects(draft.projects).map(({ name, chat, owners }) => ({
       name,
@@ -299,7 +301,10 @@ function CustomerEntry({
               <MessageSquare size={14} />
               客户群聊
             </span>
-            <ChatSummary chat={profile.chat} />
+            <div className="customer-chat-list">
+              <ChatSummary chat={profile.chat} />
+              {profile.additional_chats?.map((chat, index) => <ChatSummary key={index} chat={chat} />)}
+            </div>
           </div>
         </div>
         <div className="customer-status-cell" role="group" aria-label="状态">
@@ -601,7 +606,7 @@ function CustomerProjectEditForm({
   const [draft, setDraft] = useState(() => makeCustomerDraft(item));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const contactOptions = useId();
+  const contactOptions = ownerNames(item, draft);
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     nameInput.current?.focus({ preventScroll: true });
@@ -633,11 +638,6 @@ function CustomerProjectEditForm({
   return (
     <form className="customer-edit-form" onSubmit={submit}>
       <div className="customer-edit-content">
-        <CustomerFieldOptions
-          item={item}
-          owners={draft.owners}
-          contactOptions={contactOptions}
-        />
         <fieldset className="customer-field-group" aria-label="项目信息">
           <ProjectFields
             project={draft.projects[index]}
@@ -689,7 +689,7 @@ export function CustomerFields({
   draft: Draft;
   setDraft: Dispatch<SetStateAction<Draft>>;
 }) {
-  const contactOptions = useId();
+  const contactOptions = ownerNames(item, draft);
   const [addedProjectKey, setAddedProjectKey] = useState<string | null>(null);
   const addedProjectName = useRef<HTMLInputElement>(null);
   const status = String(item?.status ?? "活跃");
@@ -711,11 +711,6 @@ export function CustomerFields({
   }
   return (
     <>
-      <CustomerFieldOptions
-        item={item}
-        owners={draft.owners}
-        contactOptions={contactOptions}
-      />
       <fieldset className="customer-field-group full">
         <legend>客户信息</legend>
         <div className="form-grid">
@@ -731,12 +726,30 @@ export function CustomerFields({
               ))}
             </select>
           </label>
-          <ChatFields
-            chat={draft.chat}
-            scope="客户"
-            onChange={(chat) => setDraft((current) => ({ ...current, chat }))}
-          />
         </div>
+        <div className="customer-form-heading">
+          <h3>群聊</h3>
+          <button type="button" className="button small" onClick={() =>
+            setDraft((current) => ({ ...current, chats: [...current.chats, { ...emptyChat(), key: newKey() }] }))
+          }>
+            <Plus size={14} />添加群聊
+          </button>
+        </div>
+        {draft.chats.map((chat, index) => (
+          <div className="customer-owner-row customer-chat-row" key={chat.key}>
+            <ChatFields chat={chat} scope="客户" onChange={(next) => setDraft((current) => ({
+              ...current, chats: current.chats.map((row) => row.key === chat.key ? { ...next, key: row.key } : row),
+            }))} />
+            {draft.chats.length > 1 && (
+              <button type="button" className="icon-button danger" aria-label={`删除群聊 ${index + 1}`} title="删除群聊"
+                onClick={() => setDraft((current) => ({
+                  ...current, chats: current.chats.filter((row) => row.key !== chat.key),
+                }))}>
+                <Trash2 size={16} />
+              </button>
+            )}
+          </div>
+        ))}
         <OwnerFields
           owners={draft.owners}
           title="负责人"
@@ -789,26 +802,13 @@ export function CustomerFields({
   );
 }
 
-function CustomerFieldOptions({
-  item,
-  owners,
-  contactOptions,
-}: {
-  item?: Entity;
-  owners: Owner[];
-  contactOptions: string;
-}) {
-  const contacts = (item?.contacts ?? []) as { name: string }[];
-  const names = new Set([...contacts, ...owners].map(({ name }) => name).filter((name) => name.trim()));
-  return (
-    <>
-      <datalist id={contactOptions}>
-        {[...names].map((name) => (
-          <option key={name} value={name} />
-        ))}
-      </datalist>
-    </>
-  );
+function ownerNames(item: Entity | undefined, draft: Draft) {
+  const contacts = (item?.contacts ?? []) as Owner[];
+  const saved = item ? readProfile(item) : undefined;
+  const owners = [ ...contacts, ...(saved?.owners ?? []), ...draft.owners,
+    ...(saved?.projects ?? []).flatMap((project) => project.owners),
+    ...draft.projects.flatMap((project) => project.owners) ];
+  return [...new Set(owners.map(({ name }) => name.trim()).filter(Boolean))];
 }
 
 function ProjectFields({
@@ -819,7 +819,7 @@ function ProjectFields({
   onChange,
 }: {
   project: DraftProject;
-  contactOptions: string;
+  contactOptions: string[];
   nameInput?: RefObject<HTMLInputElement | null>;
   nameAction?: React.ReactNode;
   onChange: (change: Partial<DraftProject>) => void;
@@ -867,37 +867,14 @@ function ChatFields({
   scope: string;
   onChange: (chat: Chat) => void;
 }) {
-  const { isOpen, highlightedIndex, getLabelProps, getInputProps, getToggleButtonProps, getMenuProps, getItemProps } = useCombobox({
-    items: platforms,
-    inputValue: chat.platform,
-    onInputValueChange: ({ inputValue }) => onChange({ ...chat, platform: inputValue }),
-    stateReducer: (_, { type, changes }) =>
-      type === useCombobox.stateChangeTypes.InputChange
-        ? { ...changes, selectedItem: null, isOpen: false, highlightedIndex: -1 }
-        : changes,
-  });
   return (
     <>
       <label>
         {scope}群聊名
         <input value={chat.name} onChange={(event) => onChange({ ...chat, name: event.target.value })} />
       </label>
-      <div className="platform-field">
-        <label {...getLabelProps()}>{scope}群聊平台</label>
-        <div className="platform-control">
-          <input {...getInputProps({ placeholder: "钉钉 / 企业微信 / 微信" })} />
-          <button {...getToggleButtonProps({ type: "button", "aria-label": `选择${scope}群聊平台` })} className="icon-button">
-            <ChevronDown size={17} aria-hidden="true" />
-          </button>
-        </div>
-        <ul {...getMenuProps()} className="platform-menu" hidden={!isOpen}>
-          {isOpen && platforms.map((item, index) => (
-            <li key={item} {...getItemProps({ item, index })} className={highlightedIndex === index ? "is-highlighted" : undefined}>
-              {item}
-            </li>
-          ))}
-        </ul>
-      </div>
+      <ChoiceInput label={`${scope}群聊平台`} options={platforms} value={chat.platform}
+        placeholder="钉钉 / 企业微信 / 微信" onChange={(platform) => onChange({ ...chat, platform })} />
     </>
   );
 }
@@ -910,7 +887,7 @@ function OwnerFields({
 }: {
   owners: DraftOwner[];
   title: string;
-  contactOptions: string;
+  contactOptions: string[];
   onChange: (owners: DraftOwner[]) => void;
 }) {
   function update(key: string, change: Partial<Owner>) {
@@ -931,16 +908,8 @@ function OwnerFields({
       </div>
       {owners.map((owner, index) => (
         <div className="customer-owner-row" key={owner.key}>
-          <label>
-            负责人姓名
-            <input
-              list={contactOptions}
-              value={owner.name}
-              onChange={(event) => update(owner.key, { name: event.target.value })}
-              required
-              pattern={".*\\S.*"}
-            />
-          </label>
+          <ChoiceInput label="负责人姓名" options={contactOptions} value={owner.name}
+            onChange={(name) => update(owner.key, { name })} required pattern={".*\\S.*"} />
           <label>
             职责标签
             <input
