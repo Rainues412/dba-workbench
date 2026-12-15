@@ -62,6 +62,8 @@ def test_customer_directory_responsive_and_multi_owner_edit(live_server, tmp_pat
             expect(dialog.get_by_label("客户群聊名", exact=True)).to_have_value(group_name)
             expect(dialog.get_by_role("combobox", name="客户群聊平台", exact=True)).to_have_value("企业微信")
             platform = dialog.get_by_role("combobox", name="客户群聊平台", exact=True)
+            font = "el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontWeight, getComputedStyle(el).fontFamily]"
+            assert platform.evaluate(font) == dialog.get_by_label("客户群聊名", exact=True).evaluate(font)
             platform.fill("自定义平台")
             dialog.get_by_role("button", name="选择客户群聊平台").click()
             dialog.get_by_role("option", name="钉钉", exact=True).click()
@@ -164,7 +166,8 @@ def test_customer_directory_responsive_and_multi_owner_edit(live_server, tmp_pat
                 expect(single.get_by_text("电鳗", exact=True)).to_be_visible()
                 assert single.locator(".table-wrap").evaluate("element => element.scrollWidth <= element.clientWidth + 1")
                 badges = page.locator(".customer-platform")
-                expect(badges).to_have_text(["企业微信", "微信", "钉钉", "飞书", "微信"])
+                expect(single.locator(".customer-platform")).to_have_text(["微信"])
+                expect(entry.locator(".customer-platform")).to_have_text(["企业微信", "微信", "钉钉", "飞书"])
                 colors = badges.evaluate_all("badges => badges.map(badge => getComputedStyle(badge).backgroundColor)")
                 assert len(set(colors)) == 4 and "rgba(0, 0, 0, 0)" not in colors
                 role_badges = projects.first.locator(".customer-owner-role")

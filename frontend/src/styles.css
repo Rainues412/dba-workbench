@@ -884,6 +884,9 @@ label {
   display: grid;
   gap: 0.4rem;
   color: var(--muted);
+}
+label,
+.choice-control > input {
   font-size: 0.78rem;
   font-weight: 650;
 }
