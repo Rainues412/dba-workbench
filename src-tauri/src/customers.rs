@@ -104,6 +104,42 @@ pub struct Filter {
     locate_id: Option<i64>,
 }
 
+#[cfg(windows)]
+fn compare_customer_names(left: &str, right: &str) -> std::cmp::Ordering {
+    use windows_sys::Win32::Globalization::{
+        CompareStringEx, CSTR_EQUAL, NORM_IGNORECASE, SORT_DIGITSASNUMBERS,
+    };
+    let a: Vec<_> = left.trim().encode_utf16().collect();
+    let b: Vec<_> = right.trim().encode_utf16().collect();
+    if a.is_empty() || b.is_empty() {
+        return a.len().cmp(&b.len());
+    }
+    // Both UTF-16 buffers live through the call and use explicit code-unit counts.
+    let result = unsafe {
+        CompareStringEx(
+            windows_sys::core::w!("zh-CN"),
+            NORM_IGNORECASE | SORT_DIGITSASNUMBERS,
+            a.as_ptr(),
+            a.len() as i32,
+            b.as_ptr(),
+            b.len() as i32,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+        )
+    };
+    if result == 0 {
+        a.cmp(&b)
+    } else {
+        result.cmp(&CSTR_EQUAL)
+    }
+}
+
+#[cfg(not(windows))]
+fn compare_customer_names(left: &str, right: &str) -> std::cmp::Ordering {
+    left.trim().to_lowercase().cmp(&right.trim().to_lowercase())
+}
+
 fn list(conn: &Connection, filter: Filter) -> Result<Value> {
     register_title_matching(conn)?;
     let keyword = filter.keyword.trim();
@@ -112,7 +148,8 @@ fn list(conn: &Connection, filter: Filter) -> Result<Value> {
         SELECT 1 FROM {PROJECT_ROWS} WHERE title_matches({PROJECT_NAME}, ?1)
     )) AND (?2 = '' OR c.status = ?2)"
     );
-    let order = "CASE c.status WHEN '活跃' THEN 0 WHEN '进行中' THEN 1 WHEN '已暂停' THEN 2 WHEN '已结束' THEN 3 ELSE 4 END, c.name COLLATE NOCASE ASC, c.id DESC";
+    conn.create_collation("CUSTOMER_NAME", compare_customer_names)?;
+    let order = "CASE c.status WHEN '活跃' THEN 0 WHEN '进行中' THEN 1 WHEN '已暂停' THEN 2 WHEN '已结束' THEN 3 ELSE 4 END, c.name COLLATE CUSTOMER_NAME ASC, c.id DESC";
     let page_size = filter.page_size.clamp(1, 200);
     let mut page = filter.page.max(1);
     let total: i64 = conn.query_row(
@@ -400,6 +437,33 @@ fn customer_status_order_and_location() {
     let located = list(&conn, filter(2, Some(2))).unwrap();
     assert_eq!(located["page"], 2);
     assert_eq!(located["items"][1]["id"], 2);
+    #[cfg(windows)]
+    {
+        conn.execute_batch(
+            "DELETE FROM customers;
+            INSERT INTO customers(name, status) VALUES
+            ('万','活跃'),('中','活跃'),('交','活跃'),('亿','活跃'),('北','活跃'),
+            ('厚','活跃'),('嘉','活跃'),('士','活跃'),('外','活跃'),('安','活跃'),
+            ('安10','活跃'),('安2','活跃'),('阿','已结束');",
+        )
+        .unwrap();
+        let rows = list(&conn, filter(20, None)).unwrap();
+        let names: Vec<_> = rows["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "安", "安2", "安10", "北", "厚", "嘉", "交", "士", "外", "万", "亿", "中", "阿"
+            ]
+        );
+        let found = list(&conn, filter(4, Some(1))).unwrap();
+        assert_eq!(found["page"], 3);
+        assert_eq!(found["items"][1]["name"], "万");
+    }
 }
 
 #[test]
@@ -408,9 +472,15 @@ fn customer_chats_round_trip() {
     let mut record = json!({"project_profile":legacy.to_string()});
     let mut profile = project_profile(&record).unwrap();
     assert_eq!(json!(profile), legacy);
-    profile.additional_chats.push(Chat { name: "二群".into(), platform: "微信".into() });
+    profile.additional_chats.push(Chat {
+        name: "二群".into(),
+        platform: "微信".into(),
+    });
     record["project_profile"] = json!(profile_json(Some(profile)).unwrap());
     let saved = project_record(record, "").unwrap();
     assert_eq!(saved["project_profile"]["chat"], legacy["chat"]);
-    assert_eq!(saved["project_profile"]["additional_chats"][0]["name"], "二群");
+    assert_eq!(
+        saved["project_profile"]["additional_chats"][0]["name"],
+        "二群"
+    );
 }

@@ -35,7 +35,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 caseless = "0.2"
 hex = "0.4"
 hmac = "0.13"
-rusqlite = { version = "0.32", features = ["bundled", "functions", "backup"] }
+rusqlite = { version = "0.32", features = ["bundled", "functions", "backup", "collation"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -45,4 +45,4 @@ uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8.1"
-windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_IO", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_IO", "Win32_System_Console"] }

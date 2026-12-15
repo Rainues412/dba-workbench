@@ -1,3 +1,7 @@
+import sys
+
+import pytest
+
 from backend.database import get_db_ctx
 
 
@@ -60,3 +64,13 @@ def test_locate_customer_uses_filtered_order_without_changing_totals(client):
     result = client.get("/api/customers/", params={"keyword": "迁移", "page_size": 2, "locate_id": records[6]["id"]}).json()
     assert (result["page"], result["total"]) == (1, 3)
     assert [row["id"] for row in result["items"]] == [records[1]["id"], records[3]["id"]]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Chinese collation")
+def test_chinese_customer_names_and_location(client):
+    rows = [create_customer(client, name) for name in ["万", "中", "交", "北", "安10", "安2"]]
+    create_customer(client, "阿", "已结束")
+    result = client.get("/api/customers/").json()
+    assert [row["name"] for row in result["items"]] == ["安2", "安10", "北", "交", "万", "中", "阿"]
+    page = client.get("/api/customers/", params={"page_size": 2, "locate_id": rows[0]["id"]}).json()
+    assert page["page"] == 3 and page["items"][0]["name"] == "万"
