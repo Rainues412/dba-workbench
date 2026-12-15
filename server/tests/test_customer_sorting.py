@@ -7,7 +7,7 @@ def create_customer(client, name, status="活跃", **fields):
     return response.json()
 
 
-def test_customers_follow_names_ascending_regardless_of_status(client):
+def test_customers_follow_status_then_name(client):
     for name, status in [("Zulu", "活跃"), ("Alpha", "进行中"), ("beta", "活跃"), ("Aardvark", "已结束"), ("alpha", "活跃"), ("Abacus", "已暂停")]:
         create_customer(client, name, status)
     # Modification times must not override name/status order.
@@ -15,14 +15,14 @@ def test_customers_follow_names_ascending_regardless_of_status(client):
         conn.execute("UPDATE customers SET updated_at = '2999-01-01' WHERE name = 'Zulu'")
         conn.commit()
     result = client.get("/api/customers/").json()
-    assert [row["name"] for row in result["items"]] == ["Aardvark", "Abacus", "alpha", "Alpha", "beta", "Zulu"]
+    assert [row["name"] for row in result["items"]] == ["alpha", "beta", "Zulu", "Alpha", "Abacus", "Aardvark"]
 
 
 def test_customer_sorting_is_stable_across_pages_and_duplicate_names(client):
     statuses = ["活跃", "进行中", "已暂停", "已结束"]
     records = [create_customer(client, f"客户-{index:02d}", statuses[index % 4]) for index in reversed(range(15))]
     records += [create_customer(client, "客户-00")]
-    expected = sorted(records, key=lambda row: (row["name"].lower(), -row["id"]))
+    expected = sorted(records, key=lambda row: (statuses.index(row["status"]), row["name"].lower(), -row["id"]))
     found = []
     for page in range(1, 5):
         result = client.get("/api/customers/", params={"page": page, "page_size": 4}).json()
@@ -42,7 +42,7 @@ def test_name_sort_respects_status_and_customer_or_project_name_search(client):
     response = client.put(f"/api/customers/{paused['id']}", json={"status": "活跃"}, headers={"If-Match": str(paused["revision"])})
     assert response.status_code == 200
     result = client.get("/api/customers/", params={"keyword": "客户"}).json()
-    assert [row["name"] for row in result["items"]] == ["A 客户", "B 客户", "C 客户", "D 公司"]
+    assert [row["name"] for row in result["items"]] == ["A 客户", "B 客户", "D 公司", "C 客户"]
     assert client.get(f"/api/customers/{active['id']}").json()["notes"] == "完整备注"
 
 

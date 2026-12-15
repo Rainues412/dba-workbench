@@ -110,7 +110,7 @@ fn list(conn: &Connection, filter: Filter) -> Result<Value> {
         SELECT 1 FROM {PROJECT_ROWS} WHERE title_matches({PROJECT_NAME}, ?1)
     )) AND (?2 = '' OR c.status = ?2)"
     );
-    let order = "c.name COLLATE NOCASE ASC, c.id DESC";
+    let order = "CASE c.status WHEN '活跃' THEN 0 WHEN '进行中' THEN 1 WHEN '已暂停' THEN 2 WHEN '已结束' THEN 3 ELSE 4 END, c.name COLLATE NOCASE ASC, c.id DESC";
     let page_size = filter.page_size.clamp(1, 200);
     let mut page = filter.page.max(1);
     let total: i64 = conn.query_row(
@@ -368,4 +368,34 @@ pub async fn customers_delete(
         },
     )
     .await
+}
+
+#[test]
+fn customer_status_order_and_location() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE customers(id INTEGER PRIMARY KEY, name, status, project_name, group_name,
+            wb_person, wb_contact, created_at, updated_at, revision, project_profile);
+         INSERT INTO customers(name, status) VALUES
+            ('A','已结束'), ('B','已暂停'), ('C','进行中'), ('Z','活跃'), ('D','活跃');",
+    )
+    .unwrap();
+    let filter = |page_size, locate_id| Filter {
+        page: 1,
+        page_size,
+        keyword: String::new(),
+        status: String::new(),
+        locate_id,
+    };
+    let rows = list(&conn, filter(5, None)).unwrap();
+    let ids: Vec<_> = rows["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [5, 4, 3, 2, 1]);
+    let located = list(&conn, filter(2, Some(2))).unwrap();
+    assert_eq!(located["page"], 2);
+    assert_eq!(located["items"][1]["id"], 2);
 }

@@ -58,7 +58,7 @@ def list_customers(keyword: str = "", status: str = "", page: int = 1, page_size
         where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
         total = conn.execute(f"SELECT COUNT(*) FROM customers c {where}", params).fetchone()[0]
         offset, ps = validate_page(page, page_size)
-        order_by = "c.name COLLATE NOCASE ASC, c.id DESC"
+        order_by = "CASE c.status WHEN '活跃' THEN 0 WHEN '进行中' THEN 1 WHEN '已暂停' THEN 2 WHEN '已结束' THEN 3 ELSE 4 END, c.name COLLATE NOCASE ASC, c.id DESC"
         if locate_id is not None:
             position = conn.execute(
                 f"""SELECT position FROM (
