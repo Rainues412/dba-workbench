@@ -4508,7 +4508,8 @@ input[type="checkbox"] {
   --customer-modal-padding: clamp(0.75rem, 2.5vw, 1.35rem);
   display: flex;
   flex-direction: column;
-  width: min(1040px, 100%);
+  width: min(1040px, calc(100% - 2rem));
+  color: var(--text);
   max-height: calc(100dvh - 2rem);
   padding: var(--customer-modal-padding);
   overflow: hidden;
@@ -4523,7 +4524,6 @@ input[type="checkbox"] {
 .customer-project-modal {
   width: min(620px, calc(100% - 2rem));
   max-width: none;
-  color: var(--text);
 }
 .customer-project-modal:not([open]) {
   display: none;

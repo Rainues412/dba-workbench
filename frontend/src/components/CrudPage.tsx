@@ -1,3 +1,4 @@
+import { AppDialog } from "./AppDialog";
 import { ChoiceInput } from "./ChoiceInput";
 import { useConfirmation } from "./useConfirmation";
 import { getPriorityMeta } from "../taskPriority";
@@ -1129,18 +1130,8 @@ function Editor({
       </button>
     </div>
   );
-  const content = (
-    <section
-      className={`modal${isCustomer ? " customer-modal" : ""}`}
-      role={native ? undefined : "dialog"}
-      aria-modal={native ? undefined : true}
-      aria-labelledby={native ? undefined : "editor-title"}
-      onKeyDown={(event) => {
-        if (config.key !== "scripts" || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
-        event.preventDefault();
-        if (!busy) event.currentTarget.querySelector("form")?.requestSubmit();
-      }}
-    >
+  const fields = (
+    <>
       <div className="modal-header">
         <div>
           <p className="eyebrow">{editing ? "EDIT RECORD" : "CREATE RECORD"}</p>
@@ -1174,6 +1165,28 @@ function Editor({
         </form>
       )}
       {item && !loading && !loadError && <EntityDetails module={config.key} item={item} onRefresh={onRefresh} />}
+    </>
+  );
+  if (isCustomer) {
+    return (
+      <AppDialog className="modal customer-modal" labelledBy="editor-title" onClose={onClose}>
+        {fields}
+      </AppDialog>
+    );
+  }
+  const content = (
+    <section
+      className="modal"
+      role={native ? undefined : "dialog"}
+      aria-modal={native ? undefined : true}
+      aria-labelledby={native ? undefined : "editor-title"}
+      onKeyDown={(event) => {
+        if (config.key !== "scripts" || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+        event.preventDefault();
+        if (!busy) event.currentTarget.querySelector("form")?.requestSubmit();
+      }}
+    >
+      {fields}
     </section>
   );
   return native ? (

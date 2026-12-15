@@ -295,7 +295,28 @@ def test_desktop_overlays_leave_window_controls_available_and_fill_preview(live_
                 expect(dialog).to_be_visible()
                 page.keyboard.press("Escape")
                 expect(dialog).to_have_count(0)
-            assert page.evaluate("testWindowActions") == ["minimize", "resize", "resize", "close"] * 2
+            page.get_by_role("navigation", name="主导航").get_by_role("link", name="客户项目", exact=True).click()
+            for action in ("新增客户", "查看/编辑"):
+                page.get_by_role("button", name=action, exact=True).click()
+                customer = page.locator("dialog.customer-modal")
+                name_field = customer.get_by_label("客户名", exact=True)
+                if action == "新增客户":
+                    name_field.fill("窗口测试")
+                expect(name_field).to_have_value("窗口测试")
+                expect(page.locator(".app-dialog-layer[data-desktop]")).to_be_visible()
+                assert "linear-gradient" in page.locator(".app-dialog-shade").evaluate(
+                    "el => getComputedStyle(el).maskImage"
+                )
+                for control in ("最小化窗口", "还原窗口", "最大化窗口", "关闭到托盘"):
+                    page.get_by_role("button", name=control, exact=True).click()
+                    expect(name_field).to_have_value("窗口测试")
+                assert customer.bounding_box()["y"] >= page.locator(".topbar").bounding_box()["height"]
+                if action == "新增客户":
+                    customer.get_by_role("button", name="保存", exact=True).click()
+                else:
+                    page.keyboard.press("Escape")
+                expect(customer).to_have_count(0)
+            assert page.evaluate("testWindowActions") == ["minimize", "resize", "resize", "close"] * 4
 
             page.get_by_role("navigation", name="主导航").get_by_role("link", name="知识库", exact=True).click()
             page.get_by_role("button", name="预览：预览布局验收.pdf").click()
