@@ -39,6 +39,8 @@ struct Project {
 #[serde(default)]
 struct Profile {
     chat: Chat,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    additional_chats: Vec<Chat>,
     owners: Vec<Owner>,
     projects: Vec<Project>,
 }
@@ -67,7 +69,7 @@ fn project_profile(record: &Value) -> Result<Profile> {
         Ok(Profile {
             chat,
             owners,
-            projects: vec![],
+            ..Profile::default()
         })
     } else {
         Ok(Profile {
@@ -398,4 +400,17 @@ fn customer_status_order_and_location() {
     let located = list(&conn, filter(2, Some(2))).unwrap();
     assert_eq!(located["page"], 2);
     assert_eq!(located["items"][1]["id"], 2);
+}
+
+#[test]
+fn customer_chats_round_trip() {
+    let legacy = json!({"chat":{"name":"一群","platform":"钉钉"},"owners":[],"projects":[]});
+    let mut record = json!({"project_profile":legacy.to_string()});
+    let mut profile = project_profile(&record).unwrap();
+    assert_eq!(json!(profile), legacy);
+    profile.additional_chats.push(Chat { name: "二群".into(), platform: "微信".into() });
+    record["project_profile"] = json!(profile_json(Some(profile)).unwrap());
+    let saved = project_record(record, "").unwrap();
+    assert_eq!(saved["project_profile"]["chat"], legacy["chat"]);
+    assert_eq!(saved["project_profile"]["additional_chats"][0]["name"], "二群");
 }

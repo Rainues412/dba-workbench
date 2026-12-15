@@ -43,6 +43,7 @@ class Project(BaseModel):
 
 
 class ProjectProfile(BaseModel):
+    additional_chats: list[GroupChat] = Field(default_factory=list, exclude_if=lambda chats: not chats)
     chat: GroupChat = Field(default_factory=GroupChat)
     owners: list[Owner] = Field(default_factory=list)
     projects: list[Project] = Field(default_factory=list)
