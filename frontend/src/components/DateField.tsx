@@ -34,7 +34,14 @@ export function DateField({ name, label, initialValue, required }: { name: strin
     if (picker.current?.input instanceof HTMLInputElement) picker.current.input.setCustomValidity("");
   }
 
-  return <div className="workbench-date-field"><DatePicker
+  return <div className="workbench-date-field" onKeyDownCapture={(event) => {
+    if (event.key !== "Escape" || event.nativeEvent.isComposing || !picker.current?.isCalendarOpen()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Skip the picker's deferred blur so it cannot undo focus on the next frame.
+    picker.current.setOpen(false, true);
+    picker.current.setFocus();
+  }}><DatePicker
     ref={picker}
     name={name}
     ariaLabel={label}

@@ -1,5 +1,6 @@
-import { type CSSProperties, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEventHandler, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { containTab } from "./DialogFocusBoundary";
 import { preferenceEvent } from "../preferences";
 
 // Keep desktop window controls available while the dialog blocks the workspace.
@@ -10,6 +11,10 @@ export function AppDialog({
   describedBy,
   onClose,
   initialFocus,
+  returnFocus,
+  dialogRef,
+  dismissOnBackdrop = true,
+  onKeyDown,
   dimBackground = true,
   inert = false,
   role = "dialog",
@@ -20,11 +25,16 @@ export function AppDialog({
   describedBy?: string;
   onClose: () => void;
   initialFocus?: RefObject<HTMLElement | null>;
+  returnFocus?: RefObject<HTMLElement | null>;
+  dialogRef?: RefObject<HTMLDialogElement | null>;
+  dismissOnBackdrop?: boolean;
+  onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   dimBackground?: boolean;
   inert?: boolean;
   role?: "dialog" | "alertdialog";
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const localDialog = useRef<HTMLDialogElement>(null);
+  const dialog = dialogRef ?? localDialog;
   const close = useRef(onClose);
   close.current = inert ? () => undefined : onClose;
   const [bounds, setBounds] = useState({ top: 0, left: 0, right: 0, bottom: 0 });
@@ -69,6 +79,7 @@ export function AppDialog({
     const node = dialog.current!;
     (
       initialFocus?.current ??
+      (previous && node.contains(previous) ? previous : null) ??
       node.querySelector<HTMLElement>("[autofocus], input, button, select, textarea") ??
       node
     ).focus({ preventScroll: true });
@@ -86,9 +97,9 @@ export function AppDialog({
     return () => {
       document.removeEventListener("keydown", escape);
       document.body.style.overflow = previousOverflow;
-      previous?.focus({ preventScroll: true });
+      (returnFocus?.current ?? previous)?.focus({ preventScroll: true });
     };
-  }, [initialFocus]);
+  }, [dialog, initialFocus, returnFocus]);
 
   const style = {
     "--app-dialog-top": `${bounds.top}px`,
@@ -109,7 +120,7 @@ export function AppDialog({
         className="app-dialog-dismiss"
         aria-hidden="true"
         onPointerDown={(event) => {
-          if (event.button === 0) close.current();
+          if (dismissOnBackdrop && event.button === 0) close.current();
         }}
       />
       <dialog
@@ -122,6 +133,10 @@ export function AppDialog({
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
         tabIndex={-1}
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          if (dimBackground && !event.defaultPrevented) containTab(event);
+        }}
       >
         {children}
       </dialog>

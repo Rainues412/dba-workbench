@@ -318,6 +318,19 @@ def test_desktop_overlays_leave_window_controls_available_and_fill_preview(live_
                 expect(customer).to_have_count(0)
             assert page.evaluate("testWindowActions") == ["minimize", "resize", "resize", "close"] * 4
 
+            for module in ("任务管理", "资源中心", "脚本库", "知识库"):
+                page.get_by_role("navigation", name="主导航").get_by_role("link", name=module, exact=True).click()
+                for action in (["新增"] if module == "任务管理" else ["新增", "目录批量导入"]):
+                    page.get_by_role("button", name=action, exact=True).click()
+                    editor = page.locator(".app-dialog-layer[data-desktop] > dialog.modal")
+                    expect(editor).to_be_visible()
+                    for control in ("最小化窗口", "关闭到托盘"):
+                        page.get_by_role("button", name=control, exact=True).click()
+                        expect(editor).to_be_visible()
+                    page.keyboard.press("Escape")
+                    expect(editor).to_have_count(0)
+            assert page.evaluate("testWindowActions.slice(16)") == ["minimize", "close"] * 7
+
             page.get_by_role("navigation", name="主导航").get_by_role("link", name="知识库", exact=True).click()
             page.get_by_role("button", name="预览：预览布局验收.pdf").click()
             preview = page.get_by_role("dialog", name="预览布局验收.pdf")

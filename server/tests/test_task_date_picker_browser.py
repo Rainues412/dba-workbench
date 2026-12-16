@@ -46,6 +46,8 @@ def test_task_date_picker_layout_keyboard_and_save(live_server, tmp_path):
                 page.keyboard.press("Escape")
                 expect(calendar).to_have_count(0)
                 expect(editor).to_be_visible()
+                # Wait for the picker's deferred blur before checking restored focus.
+                page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
                 expect(deadline).to_be_focused()
 
             page.set_viewport_size({"width": 1440, "height": 900})

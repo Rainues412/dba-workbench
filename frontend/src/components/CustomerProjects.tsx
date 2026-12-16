@@ -1,3 +1,4 @@
+import { AppDialog } from "./AppDialog";
 import { ChoiceInput } from "./ChoiceInput";
 import {
   useEffect,
@@ -439,36 +440,15 @@ export function CustomerProjectDrawer({
   returnFocus: RefObject<HTMLInputElement | null>;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const customer = useQuery({
     queryKey: ["customers", "detail", customerId],
     queryFn: () => entityApi.detail<Entity>("/api/customers/", customerId),
   });
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    const root = document.documentElement;
-    const overflow = root.style.overflow;
-    root.style.overflow = "hidden";
-    element.showModal();
-    return () => {
-      element.close();
-      root.style.overflow = overflow;
-      returnFocus.current?.focus({ preventScroll: true });
-    };
-  }, [returnFocus]);
   const profile = customer.data ? readProfile(customer.data) : null;
   const projects = profile?.projects.filter((project) => project.name === projectName) ?? [];
   return (
-    <dialog
-      ref={dialog}
-      className="customer-project-drawer"
-      aria-labelledby={heading}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-    >
+    <AppDialog className="customer-project-drawer" labelledBy={heading} onClose={onClose} dismissOnBackdrop={false} returnFocus={returnFocus}>
       <header className="customer-project-drawer-header">
         <h2 id={heading}>{projectName}</h2>
         <button type="button" className="icon-button" aria-label="关闭项目详情" onClick={onClose}>
@@ -511,7 +491,7 @@ export function CustomerProjectDrawer({
           )}
         </>
       )}
-    </dialog>
+    </AppDialog>
   );
 }
 
@@ -526,7 +506,6 @@ export function CustomerProjectEditor({
   onRefresh: () => void;
   onSaved: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const detail = useQuery({
     queryKey: ["customers", "edit-project", selection.customerId, selection.revision],
@@ -535,32 +514,10 @@ export function CustomerProjectEditor({
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    const root = document.documentElement;
-    const overflow = root.style.overflow;
-    const previousFocus = document.activeElement;
-    root.style.overflow = "hidden";
-    element.showModal();
-    return () => {
-      element.close();
-      root.style.overflow = overflow;
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected)
-        previousFocus.focus({ preventScroll: true });
-    };
-  }, []);
   const item = detail.data;
   const target = item && sortProjects(readProfile(item).projects)[selection.index];
   return (
-    <dialog
-      ref={dialog}
-      className="modal customer-modal customer-project-modal"
-      aria-labelledby={heading}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-    >
+    <AppDialog className="modal customer-modal customer-project-modal" labelledBy={heading} onClose={onClose} dismissOnBackdrop={false}>
       <header className="modal-header">
         <div>
           <h2 id={heading}>编辑项目</h2>
@@ -588,7 +545,7 @@ export function CustomerProjectEditor({
           </button>
         </div>
       )}
-    </dialog>
+    </AppDialog>
   );
 }
 

@@ -139,7 +139,7 @@ def test_search_highlights_and_previews_source_off_page(live_server, tmp_path, m
                     page.wait_for_url(f"**/{module}?preview={sources[module][0]}")
                     preview = page.get_by_role("complementary", name="记录预览") if width >= 1400 else page.get_by_role("dialog", name=f"Oracle RAC 定位-{module}", exact=True)
                     expect(preview.get_by_role("heading", name=f"Oracle RAC 定位-{module}", exact=True)).to_be_visible()
-                    expect(page.locator('.modal-backdrop')).to_have_count(0)
+                    expect(page.locator('dialog.record-editor')).to_have_count(0)
                     if module == "articles":
                         expect(preview.get_by_role("heading", name="原文件阅读验证", exact=True)).to_be_visible()
                     else:
@@ -159,7 +159,7 @@ def test_search_highlights_and_previews_source_off_page(live_server, tmp_path, m
             page.set_viewport_size({"width": 1800, "height": 1000})
             page.goto(f"{live_server}/articles?preview=999999")
             expect(page.get_by_role("complementary", name="记录预览").get_by_role("alert")).to_be_visible()
-            expect(page.locator('.modal-backdrop')).to_have_count(0)
+            expect(page.locator('dialog.record-editor')).to_have_count(0)
             for _, source, body in sources.values():
                 assert source.read_text(encoding="utf-8") == body
         finally:

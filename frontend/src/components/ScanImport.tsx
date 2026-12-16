@@ -1,3 +1,4 @@
+import { AppDialog } from "./AppDialog";
 import { useEffect, useId, useRef, useState } from "react";
 import { FolderInput, FolderOpen, Import, ScanSearch, X } from "lucide-react";
 import { api, ApiError, jsonBody } from "../api/client";
@@ -19,7 +20,7 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
   const titleId = useId();
   const directoryId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const dialog = useRef<HTMLElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const scanButton = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -61,11 +62,9 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
 
   useEffect(() => {
     if (!open) return;
-    input.current?.focus();
     return () => {
       request.current?.abort();
       request.current = null;
-      trigger.current?.focus();
     };
   }, [open]);
 
@@ -175,19 +174,8 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
 
   return <>
     <button ref={trigger} className="button" onClick={() => setOpen(true)}><Import size={17} />目录批量导入</button>
-    {open && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
-      <section ref={dialog} tabIndex={-1} className="modal scan-import-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={(event) => {
-        if (event.key === "Escape") { event.preventDefault(); close(); }
-        if (event.key === "Tab") {
-          const controls = dialog.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)");
-          const first = controls?.[0]; const last = controls?.[controls.length - 1];
-          const atDialog = document.activeElement === dialog.current;
-          if (atDialog || document.activeElement === (event.shiftKey ? first : last)) {
-            event.preventDefault();
-            (event.shiftKey ? last : first)?.focus();
-          }
-        }
-      }}>
+    {open && <AppDialog className="modal scan-import-dialog" labelledBy={titleId} onClose={close}
+      dialogRef={dialog} initialFocus={input} returnFocus={trigger}>
         <header className="modal-header">
           <span className="scan-import-icon"><FolderInput size={18} aria-hidden="true" /></span>
           <h2 id={titleId}>批量导入{label}</h2>
@@ -262,7 +250,6 @@ export function ScanImport({ module, onImported }: { module: Module; onImported?
           </SubmitMorph>}
           {notice && <button type="button" className="button primary" disabled={!!busy} onClick={close}>确定</button>}
         </footer>}
-      </section>
-    </div>}
+    </AppDialog>}
   </>;
 }

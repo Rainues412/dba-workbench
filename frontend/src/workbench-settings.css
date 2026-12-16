@@ -1021,9 +1021,6 @@
   max-height: calc(100dvh - 32px);
   overflow: auto;
 }
-.vault-recovery-dialog::backdrop {
-  background: rgb(4 10 23 / 64%);
-}
 .vault-recovery-dialog form label {
   display: grid;
   gap: 5px;

@@ -1871,17 +1871,6 @@ td.row-actions {
     transform: translateX(100%);
   }
 }
-.modal-backdrop {
-  position: fixed;
-  z-index: 30;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 1rem;
-  background: rgb(4 10 23 / 64%);
-  backdrop-filter: blur(6px);
-  animation: fade-in 0.16s ease;
-}
 .app-dialog-layer {
   position: fixed;
   z-index: 30;
@@ -1924,13 +1913,12 @@ td.row-actions {
   pointer-events: auto;
   max-height: calc(100dvh - var(--app-dialog-top) - 32px);
 }
+.app-dialog-layer > :is(.record-editor, .scan-import-dialog, .vault-password-modal) {
+  max-width: calc(100% - 2rem);
+  color: var(--text);
+}
 .app-dialog-layer > .command-palette {
   height: fit-content;
-}
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
 }
 .modal {
   width: min(780px, 100%);
@@ -2360,11 +2348,15 @@ body:has(.desktop-shell) .profile-dialog {
 }
 #workbench-date-portal .react-datepicker__portal {
   z-index: 40;
-  height: 100dvh;
+  top: var(--calendar-top, 0px);
+  height: calc(100dvh - var(--calendar-top, 0px));
   background: rgb(4 10 23 / 32%);
 }
+body:has(.desktop-shell) #workbench-date-portal {
+  --calendar-top: var(--app-titlebar-height);
+}
 #workbench-date-portal .react-datepicker__portal .workbench-calendar {
-  max-height: calc(100dvh - 24px);
+  max-height: calc(100dvh - var(--calendar-top, 0px) - 24px);
   overflow-y: auto;
 }
 .workbench-calendar {
@@ -4411,12 +4403,11 @@ input[type="checkbox"] {
 .customer-more {
   margin: 0.7rem 0 0;
 }
-.customer-project-drawer {
-  position: fixed;
-  inset: 0 0 0 auto;
+.app-dialog-layer > .customer-project-drawer {
+  inset: var(--app-dialog-top) 0 0 auto;
   width: min(460px, 100%);
   max-width: none;
-  height: 100dvh;
+  height: calc(100dvh - var(--app-dialog-top));
   max-height: none;
   margin: 0;
   padding: 1.2rem;
@@ -4428,9 +4419,6 @@ input[type="checkbox"] {
   background: var(--surface-raised);
   box-shadow: var(--shadow-lg);
   overflow-wrap: anywhere;
-}
-.customer-project-drawer::backdrop {
-  background: rgb(4 10 23 / 45%);
 }
 .customer-project-drawer-header {
   display: flex;
@@ -4524,13 +4512,6 @@ input[type="checkbox"] {
 .customer-project-modal {
   width: min(620px, calc(100% - 2rem));
   max-width: none;
-}
-.customer-project-modal:not([open]) {
-  display: none;
-}
-.customer-project-modal::backdrop {
-  background: rgb(4 10 23 / 64%);
-  backdrop-filter: blur(6px);
 }
 .customer-project-modal .modal-header > div {
   min-width: 0;

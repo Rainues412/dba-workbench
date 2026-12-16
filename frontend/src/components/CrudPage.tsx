@@ -1042,7 +1042,6 @@ function CrudContent({ config }: { config: CrudConfig }) {
           item={creating ? undefined : detail.data}
           loading={!creating && detail.isLoading}
           editing={!creating}
-          useNativeDialog={hasPreview}
           loadError={!creating && !!detail.error}
           onRetry={() => void detail.refetch()}
           onRefresh={refresh}
@@ -1059,7 +1058,6 @@ function Editor({
   item,
   loading,
   editing,
-  useNativeDialog,
   loadError,
   onRetry,
   onRefresh,
@@ -1070,7 +1068,6 @@ function Editor({
   item?: Entity;
   loading: boolean;
   editing: boolean;
-  useNativeDialog: boolean;
   loadError: boolean;
   onRetry: () => void;
   onRefresh: () => Promise<void>;
@@ -1079,16 +1076,8 @@ function Editor({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const isCustomer = config.key === "customers";
   const [draft, setDraft] = useState(() => makeCustomerDraft(isCustomer ? item : undefined));
-  const native = useNativeDialog && typeof HTMLDialogElement.prototype.showModal === "function";
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    dialog.showModal();
-    return () => dialog.close();
-  }, [native]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -1130,8 +1119,17 @@ function Editor({
       </button>
     </div>
   );
-  const fields = (
-    <>
+  return (
+    <AppDialog
+      className={isCustomer ? "modal customer-modal" : "modal record-editor"}
+      labelledBy="editor-title"
+      onClose={onClose}
+      onKeyDown={(event) => {
+        if (config.key !== "scripts" || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+        event.preventDefault();
+        if (!busy) event.currentTarget.querySelector("form")?.requestSubmit();
+      }}
+    >
       <div className="modal-header">
         <div>
           <p className="eyebrow">{editing ? "EDIT RECORD" : "CREATE RECORD"}</p>
@@ -1165,55 +1163,7 @@ function Editor({
         </form>
       )}
       {item && !loading && !loadError && <EntityDetails module={config.key} item={item} onRefresh={onRefresh} />}
-    </>
-  );
-  if (isCustomer) {
-    return (
-      <AppDialog className="modal customer-modal" labelledBy="editor-title" onClose={onClose}>
-        {fields}
-      </AppDialog>
-    );
-  }
-  const content = (
-    <section
-      className="modal"
-      role={native ? undefined : "dialog"}
-      aria-modal={native ? undefined : true}
-      aria-labelledby={native ? undefined : "editor-title"}
-      onKeyDown={(event) => {
-        if (config.key !== "scripts" || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
-        event.preventDefault();
-        if (!busy) event.currentTarget.querySelector("form")?.requestSubmit();
-      }}
-    >
-      {fields}
-    </section>
-  );
-  return native ? (
-    <dialog
-      ref={dialogRef}
-      className="modal-backdrop library-editor-backdrop"
-      aria-labelledby="editor-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      {content}
-    </dialog>
-  ) : (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      {content}
-    </div>
+    </AppDialog>
   );
 }
 

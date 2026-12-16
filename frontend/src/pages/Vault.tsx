@@ -1,3 +1,5 @@
+import { AppDialog } from "../components/AppDialog";
+import { containTab } from "../components/DialogFocusBoundary";
 import { useConfirmation } from "../components/useConfirmation";
 import { FormEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1251,13 +1253,7 @@ function DesktopVaultRecovery({ onClose, onChanged }: { onClose: () => void; onC
   const [resetPhase, setResetPhase] = useState<TaskStatusPhase>();
   const reducedMotion = useTaskStatusReducedMotion();
   const busy = verifying || Boolean(resetPhase);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const offlineDialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
+  const [offlineOpen, setOfflineOpen] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -1294,14 +1290,12 @@ function DesktopVaultRecovery({ onClose, onChanged }: { onClose: () => void; onC
   }
   return (
     <>
-      <dialog
-        ref={dialog}
+      <AppDialog
         className="modal vault-password-modal vault-recovery-dialog"
-        aria-labelledby="vault-recovery-title"
-        onCancel={(event) => {
-          event.preventDefault();
-          if (!busy) onClose();
-        }}
+        labelledBy="vault-recovery-title"
+        dismissOnBackdrop={false}
+        inert={offlineOpen}
+        onClose={() => { if (!busy) onClose(); }}
       >
         <div className="modal-header">
           <h2 id="vault-recovery-title">恢复保险箱主密码</h2>
@@ -1388,15 +1382,18 @@ function DesktopVaultRecovery({ onClose, onChanged }: { onClose: () => void; onC
           type="button"
           className="vault-forgot-link vault-recovery-link"
           aria-haspopup="dialog"
-          onClick={() => offlineDialog.current?.showModal()}
+          onClick={() => setOfflineOpen(true)}
         >
           其他方式
         </button>
-      </dialog>
-      <dialog
-        ref={offlineDialog}
+      </AppDialog>
+      {offlineOpen && <AppDialog
         className="modal vault-password-modal vault-offline-recovery"
-        aria-labelledby="vault-offline-recovery-title"
+        labelledBy="vault-offline-recovery-title"
+        onClose={() => setOfflineOpen(false)}
+        dismissOnBackdrop={false}
+        dimBackground={false}
+        onKeyDown={containTab}
       >
         <div className="modal-header">
           <h2 id="vault-offline-recovery-title">使用恢复密钥离线恢复</h2>
@@ -1404,7 +1401,7 @@ function DesktopVaultRecovery({ onClose, onChanged }: { onClose: () => void; onC
             type="button"
             className="icon-button modal-close"
             aria-label="关闭"
-            onClick={() => offlineDialog.current?.close()}
+            onClick={() => setOfflineOpen(false)}
           >
             <X size={19} />
           </button>
@@ -1455,10 +1452,10 @@ function DesktopVaultRecovery({ onClose, onChanged }: { onClose: () => void; onC
             位）。成功后重新打开工作台，使用新主密码解锁。
           </li>
         </ol>
-        <form method="dialog" className="modal-actions">
-          <button className="button">返回</button>
-        </form>
-      </dialog>
+        <div className="modal-actions">
+          <button className="button" type="button" onClick={() => setOfflineOpen(false)}>返回</button>
+        </div>
+      </AppDialog>}
     </>
   );
 }
@@ -1533,13 +1530,7 @@ function ForgotMasterPasswordEditor({ onClose, onChanged }: { onClose: () => voi
     }
   }
   return (
-    <div className="modal-backdrop">
-      <section
-        className="modal vault-password-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="vault-password-title"
-      >
+    <AppDialog className="modal vault-password-modal" labelledBy="vault-password-title" onClose={() => { if (!resetPhase) onClose(); }} dismissOnBackdrop={false}>
         <div className="modal-header">
           <h2 id="vault-password-title">重置保险箱主密码</h2>
           <button
@@ -1621,8 +1612,7 @@ function ForgotMasterPasswordEditor({ onClose, onChanged }: { onClose: () => voi
             <ResetMasterPasswordButton phase={resetPhase} disabled={!captcha} />
           </div>
         </form>
-      </section>
-    </div>
+    </AppDialog>
   );
 }
 
@@ -1692,8 +1682,7 @@ function SecretEditor({
     }
   }
   return (
-    <div className="modal-backdrop">
-      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="secret-title">
+    <AppDialog className="modal record-editor" labelledBy="secret-title" onClose={() => { if (!busy) onClose(); }} dismissOnBackdrop={false}>
         <div className="modal-header">
           <div>
             <h2 id="secret-title">{current ? "编辑保险箱条目" : "新增保险箱条目"}</h2>
@@ -1811,8 +1800,7 @@ function SecretEditor({
             </button>
           </div>
         </form>
-      </section>
-    </div>
+    </AppDialog>
   );
 }
 
