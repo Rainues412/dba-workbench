@@ -3765,14 +3765,49 @@ body:has(.desktop-shell) #workbench-date-portal {
   font-size: 0.86rem;
   overflow-wrap: anywhere;
 }
-.task-title-cell small {
+.task-description {
+  min-width: 0;
   max-width: 360px;
+}
+.task-title-cell small {
+  display: block;
   overflow: hidden;
   color: var(--muted);
   font-size: 0.68rem;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.task-description-panel {
+  position: fixed;
+  z-index: 100;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  width: min(480px, 100vw - 16px);
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-strong);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: normal;
+}
+.task-description-text {
+  align-self: stretch;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.task-description-panel [role="alert"] {
+  grid-column: 1 / -1;
+  color: var(--danger);
 }
 :is(.task-priority-badge, .priority-badge).neutral {
   color: var(--muted);

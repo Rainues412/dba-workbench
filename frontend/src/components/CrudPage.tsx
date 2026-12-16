@@ -55,6 +55,7 @@ import {
   useTaskStatusReducedMotion,
   type TaskStatusPhase,
 } from "./TaskStatusButton";
+import { TaskDescription } from "./TaskDescription";
 
 type Field = {
   name: string;
@@ -1223,7 +1224,7 @@ function formatTaskCell(row: Entity, field: (typeof taskColumns)[number]["name"]
     return (
       <span className="task-title-cell">
         <strong>{String(row.title ?? "未命名任务")}</strong>
-        {row.description ? <small>{String(row.description)}</small> : null}
+        {row.description ? <TaskDescription value={String(row.description)} /> : null}
       </span>
     );
   if (field === "priority") {

@@ -19,6 +19,30 @@ function listResponse(path: string, row: Record<string, unknown>, total = 1) {
 }
 
 describe("review report CRUD regressions", () => {
+  it("shows the full task description and retries copying the original text", async () => {
+    const description = "第一行\n" + "instance-".repeat(60);
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => listResponse(path, { id: 1, title: "巡检", description })));
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    show(tasksConfig);
+    const summary = await screen.findByText(/^第一行/);
+    fireEvent.mouseEnter(summary);
+    const copy = screen.getByRole("button", { name: "复制任务说明" });
+    expect(copy.previousElementSibling?.textContent).toBe(description);
+    fireEvent.click(copy);
+    await screen.findByRole("alert");
+    fireEvent.click(copy);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(writeText).toHaveBeenLastCalledWith(description);
+    fireEvent.mouseLeave(copy);
+    expect(copy).not.toBeInTheDocument();
+    act(() => summary.focus());
+    screen.getByRole("button", { name: "复制任务说明" }).focus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(summary).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "复制任务说明" })).toBeNull();
+  });
+
   it("opens an in-app deletion confirmation and cancels without writing", async () => {
     const nativeConfirm = vi.spyOn(window, "confirm");
     const fetch = vi.fn(async (path: string) => listResponse(path, { id: 1, revision: 4, title: "交大rds磁盘扩容" }));
