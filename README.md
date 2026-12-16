@@ -67,7 +67,7 @@
 
 ## 从源码运行
 
-原生桌面和浏览器共用 Rust 业务逻辑、SQLite 数据库和同一套前端。Tauri 窗口使用系统 WebView2，本机浏览器通过内置 HTTP 服务访问，两种模式运行时均无需另装 Python。需要 Windows x64、Rust MSVC 工具链；重新构建前端需要 Node.js 22.12+（推荐 24.x）。以下改造在源码中提供，已发布安装包以对应版本说明为准。
+原生桌面和浏览器共用 Rust 业务逻辑、SQLite 数据库和同一套前端。Tauri 窗口使用系统 WebView2，本机浏览器通过内置 HTTP 服务访问，两种模式运行时均无需另装 Python。从源码构建需要 Windows x64、Rust MSVC 工具链和 Node.js 22.12+（推荐 24.x）。仓库只跟踪前端源码和依赖清单，首次拉取或前端更新后请先构建前端，再编译桌面程序。已发布安装包以对应版本说明为准。
 
 ```powershell
 git clone --recurse-submodules https://github.com/Rainues412/dba-workbench.git
@@ -105,7 +105,7 @@ cargo build --locked --manifest-path src-tauri/Cargo.toml
 <details>
 <summary>保留的 Python/HTTP 开发入口</summary>
 
-旧 Python 桌面入口与 Tauri/HTTP 联调入口仅供兼容调试，需 Python 3.12 x64。旧快捷方式的 --desktop-host 参数只用于查找同目录 Tauri 窗口，启动时不再加载 C# 宿主。联调预览使用独立数据库及 WebView2 配置。
+旧 Python 桌面入口与 Tauri/HTTP 联调入口仅供兼容调试，需 Python 3.12 x64。请先按上文的前端构建步骤生成 `server/frontend_dist`。旧快捷方式的 --desktop-host 参数只用于查找同目录 Tauri 窗口，启动时不再加载 C# 宿主。联调预览使用独立数据库及 WebView2 配置。
 
 ```powershell
 py -3.12 -m venv .runtime\.venv
@@ -121,14 +121,14 @@ py -3.12 -m venv .runtime\.venv
 浏览器测试默认使用 Edge。需要指定本机 Chromium 内核浏览器时，在测试进程中将环境变量 DBA_TEST_BROWSER 设为浏览器 EXE 的绝对路径。
 
 ```powershell
-.\.runtime\.venv\Scripts\python.exe -m pip install -r server\requirements-dev.txt
-.\.runtime\.venv\Scripts\python.exe -m pytest
-
 Push-Location frontend
 npm ci
 npm test -- --run
 npm run build
 Pop-Location
+
+.\.runtime\.venv\Scripts\python.exe -m pip install -r server\requirements-dev.txt
+.\.runtime\.venv\Scripts\python.exe -m pytest
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
