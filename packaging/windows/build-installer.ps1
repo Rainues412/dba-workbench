@@ -1,3 +1,4 @@
+#requires -Version 7.4
 [CmdletBinding()]
 param(
     [string]$OutputDirectory,
@@ -18,8 +19,6 @@ $iscc=Join-Path $toolsRoot 'Inno Setup 7\ISCC.exe'
 $env:TEMP=Join-Path $buildRoot 'temp'
 $env:TMP=$env:TEMP
 New-Item -ItemType Directory -Path $buildRoot,$toolsRoot,$releaseRoot,$env:TEMP -Force | Out-Null
-$python=Join-Path $repoRoot '.runtime\.venv\Scripts\python.exe'
-if (-not(Test-Path -LiteralPath $python)){$python=(Get-Command python.exe -ErrorAction Stop).Source}
 $env:VITE_APP_VERSION=$Version
 $env:TAURI_CONFIG=(@{version=$Version}|ConvertTo-Json -Compress)
 if (-not $env:CARGO_TARGET_DIR){$env:CARGO_TARGET_DIR=Join-Path $buildRoot 'tauri-target'}
@@ -32,10 +31,10 @@ try{
 Push-Location $repoRoot
 try{
     if (-not $SkipTests){
-        & $python -m pytest -q --basetemp (Join-Path $env:TEMP 'pytest') -o "cache_dir=$(Join-Path $env:TEMP 'pytest-cache')"
-        if($LASTEXITCODE -ne 0){throw '后端测试失败。'}
-        & cargo test --locked --manifest-path src-tauri/Cargo.toml
+        & cargo test --release --locked --manifest-path src-tauri/Cargo.toml
         if($LASTEXITCODE -ne 0){throw 'Rust 测试失败。'}
+        & cargo test --release --locked --manifest-path src-tauri/Cargo.toml browser::contract_tests::playwright -- --exact --ignored --nocapture
+        if($LASTEXITCODE -ne 0){throw 'Playwright 测试失败。'}
     }
     & cargo build --release --locked --manifest-path src-tauri/Cargo.toml
     if($LASTEXITCODE -ne 0){throw '原生桌面编译失败。'}
@@ -52,20 +51,17 @@ if($ViewerDirectory){
     $viewerSource=(Resolve-Path -LiteralPath $ViewerDirectory).Path
     if(-not(Test-Path -LiteralPath (Join-Path $viewerSource 'kkFileView.jar')) -or -not(Test-Path -LiteralPath (Join-Path $viewerSource 'THIRD-PARTY-NOTICES.txt'))){throw '指定的预览引擎目录不完整。'}
     Copy-Item -LiteralPath $viewerSource -Destination $viewerDestination -Recurse
+    $javac=Get-ChildItem -LiteralPath (Join-Path $toolsRoot 'file-viewer-toolchains') -Filter javac.exe -File -Recurse | Select-Object -First 1
+    if(-not $javac){throw '缺少预览引擎隔离补丁所需的 JDK，请先构建文件预览引擎。'}
+    & (Join-Path $PSScriptRoot 'trim-viewer-platforms.ps1') -Jar (Join-Path $viewerDestination 'kkFileView.jar') -Javac $javac.FullName -WorkDir (Join-Path $buildRoot 'viewer-patch')
 }else{
     & (Join-Path $PSScriptRoot 'build-file-viewer.ps1') -SourceDirectory (Join-Path $repoRoot 'vendor\kkFileView') -Destination $viewerDestination -CacheDirectory $toolsRoot
 }
-# Main distribution contains no Python runtime, standalone Python service or database.
-$javac=Get-ChildItem -LiteralPath (Join-Path $toolsRoot 'file-viewer-toolchains') -Filter javac.exe -File -Recurse | Select-Object -First 1
-if(-not $javac){throw '缺少预览引擎隔离补丁所需的 JDK，请先构建文件预览引擎。'}
-& $python (Join-Path $PSScriptRoot 'trim-viewer-platforms.py') (Join-Path $viewerDestination 'kkFileView.jar') --javac $javac.FullName --work-dir (Join-Path $buildRoot 'viewer-patch')
-if($LASTEXITCODE -ne 0){throw 'Windows 预览组件平台依赖精简失败。'}
 $unexpected=Get-ChildItem -LiteralPath $distDir -File | Where-Object {$_.Name -ne 'DBA工作台.exe'}
 if($unexpected){throw '主安装包中出现未预期的运行文件。'}
 $bootstrap=Join-Path $toolsRoot 'MicrosoftEdgeWebview2Setup.exe'
 if(-not(Test-Path -LiteralPath $bootstrap)){
-    & $python -c 'import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1],sys.argv[2])' 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' $bootstrap
-    if($LASTEXITCODE -ne 0){throw 'WebView2 引导程序下载失败。'}
+    Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrap
 }
 $signature=Get-AuthenticodeSignature -LiteralPath $bootstrap
 if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation'){throw 'WebView2 引导程序签名无效。'}
@@ -73,7 +69,7 @@ if (-not (Test-Path $iscc)) {
     $innoInstaller=Join-Path $toolsRoot 'innosetup-7.1.0-x64.exe'
     $innoUrl='https://github.com/jrsoftware/issrc/releases/download/is-7_1_0/innosetup-7.1.0-x64.exe'
     $innoSha256='0362A383ED217D4C4239B5933866DD96D3EB2102737DA92F80F6057A4B40DF2F'
-    if(-not(Test-Path $innoInstaller)){& $python -c 'import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1],sys.argv[2])' $innoUrl $innoInstaller;if($LASTEXITCODE -ne 0){throw 'Inno Setup 下载失败。'}}
+    if(-not(Test-Path $innoInstaller)){Invoke-WebRequest -Uri $innoUrl -OutFile $innoInstaller}
     if((Get-FileHash -Algorithm SHA256 -LiteralPath $innoInstaller).Hash -ne $innoSha256){throw 'Inno Setup 安装器校验失败。'}
     $innoDirectory=Join-Path $toolsRoot 'Inno Setup 7'
     $process=Start-Process -FilePath $innoInstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CURRENTUSER',"/DIR=`"$innoDirectory`"") -WindowStyle Hidden -Wait -PassThru

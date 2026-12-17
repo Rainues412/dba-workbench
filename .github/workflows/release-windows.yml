@@ -17,7 +17,6 @@ jobs:
     timeout-minutes: 120
     env:
       RELEASE_TAG: ${{ inputs.release_tag }}
-      PYTHONUTF8: "1"
 
     steps:
       - name: Check out source
@@ -25,17 +24,6 @@ jobs:
         with:
           submodules: recursive
           ref: refs/tags/${{ inputs.release_tag }}
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-          architecture: "x64"
-          cache: "pip"
-          cache-dependency-path: |
-            server/requirements.txt
-            server/requirements-service.txt
-            server/requirements-dev.txt
 
       - name: Set up Node.js 24
         uses: actions/setup-node@v7
@@ -54,14 +42,11 @@ jobs:
           } finally {
             Pop-Location
           }
-          python -m pip install -r server/requirements-dev.txt
-          if ($LASTEXITCODE -ne 0) { throw "Backend dependency installation failed." }
 
       - name: Require versioned release notes
         shell: pwsh
         run: |
-          python tools/release_notes.py --version $env:RELEASE_TAG --repository $env:GITHUB_REPOSITORY --output (Join-Path $env:RUNNER_TEMP "release-notes.md")
-          if ($LASTEXITCODE -ne 0) { throw "Add this version to CHANGELOG.md before publishing." }
+          ./tools/release-notes.ps1 -Version $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY -OutputPath (Join-Path $env:RUNNER_TEMP "release-notes.md")
 
       - name: Build Windows installer outside the source tree
         shell: pwsh
@@ -93,8 +78,7 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $releaseInstaller -Algorithm SHA256).Hash
           Set-Content -LiteralPath $releaseChecksum -Value "$hash *$(Split-Path -Leaf $releaseInstaller)" -Encoding ascii
           $notes = Join-Path $env:RUNNER_TEMP "release-notes.md"
-          python tools/release_notes.py --version $env:RELEASE_TAG --repository $env:GITHUB_REPOSITORY --output $notes --sha256 $hash
-          if ($LASTEXITCODE -ne 0) { throw "Could not generate release notes." }
+          ./tools/release-notes.ps1 -Version $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY -OutputPath $notes -Sha256 $hash
           gh release create $env:RELEASE_TAG `
             $releaseInstaller `
             $releaseChecksum `

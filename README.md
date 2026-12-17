@@ -67,7 +67,7 @@
 
 ## 从源码运行
 
-原生桌面和浏览器共用 Rust 业务逻辑、SQLite 数据库和同一套前端。Tauri 窗口使用系统 WebView2，本机浏览器通过内置 HTTP 服务访问，两种模式运行时均无需另装 Python。从源码构建需要 Windows x64、Rust MSVC 工具链和 Node.js 22.12+（推荐 24.x）。仓库只跟踪前端源码和依赖清单，首次拉取或前端更新后请先构建前端，再编译桌面程序。已发布安装包以对应版本说明为准。
+原生桌面和浏览器共用 Rust 业务逻辑、SQLite 数据库和同一套前端。Tauri 窗口使用系统 WebView2，本机浏览器通过内置 HTTP 服务访问，两种模式运行时均无需另装 Python。从源码构建需要 Windows x64、PowerShell 7.4+、Rust MSVC 工具链和 Node.js 22.12+（推荐 24.x）。仓库只跟踪前端源码和依赖清单，首次拉取或前端更新后请先构建前端，再编译桌面程序。已发布安装包以对应版本说明为准。
 
 ```powershell
 git clone --recurse-submodules https://github.com/Rainues412/dba-workbench.git
@@ -76,11 +76,11 @@ Push-Location frontend
 npm ci
 npm run build
 Pop-Location
-cargo build --locked --manifest-path src-tauri/Cargo.toml
-.\tools\windows\launch_dba_workbench_native.ps1 -HostPath src-tauri\target\debug\dba-workbench-tauri.exe
+cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+.\tools\windows\launch_dba_workbench_native.ps1 -HostPath src-tauri\target\release\dba-workbench-tauri.exe
 ```
 
-该入口沿用源码目录的 `server/workspace.db`、`.runtime/webview`、启动偏好及目录授权，不启动 FastAPI。数据库迁移、个人资料、保险箱加密、备份、密保和文件能力均由 Rust 提供，迁移 SQL 与 HTTP 服务共用，升级前保留旧库副本并拒绝未来版本数据库。
+该入口沿用源码目录的 `server/workspace.db`、`.runtime/webview`、启动偏好及目录授权。从旧版源码升级时请同步替换快捷方式指向的 EXE，旧宿主依赖已移除的 Python 入口。数据库迁移、个人资料、保险箱加密、备份、密保和文件能力均由 Rust 提供，两种模式共用 `server/backend/migrations` 中的 SQL，升级前保留旧库副本并拒绝未来版本数据库。
 
 「设置 → 窗口与启动」可调整开机自启、静默启动、关闭时最小化到托盘及**浏览器访问**。开机自启同步 Windows 启动应用状态，在系统中禁用后会显示关闭，可从工作台重新开启。浏览器访问默认关闭。开启时由工作台启动内置服务。可选择系统默认浏览器、检测到的浏览器或手动选择 EXE。开启后下次正常启动自动打开所选浏览器，关闭后下次启动恢复 Tauri 窗口；静默启动仍驻留托盘。服务只监听本机回环地址，与原生桌面使用同一数据库。服务启动失败时会退回桌面窗口。
 
@@ -102,39 +102,23 @@ cargo build --locked --manifest-path src-tauri/Cargo.toml
 
 如需在源码模式预览 Office、PDF 等文件，可通过 `DBA_FILE_VIEWER_HOME` 指向已构建的查看器目录。[查看器构建脚本](packaging/windows/build-file-viewer.ps1)
 
-<details>
-<summary>保留的 Python/HTTP 开发入口</summary>
-
-旧 Python 桌面入口与 Tauri/HTTP 联调入口仅供兼容调试，需 Python 3.12 x64。请先按上文的前端构建步骤生成 `server/frontend_dist`。旧快捷方式的 --desktop-host 参数只用于查找同目录 Tauri 窗口，启动时不再加载 C# 宿主。联调预览使用独立数据库及 WebView2 配置。
-
-```powershell
-py -3.12 -m venv .runtime\.venv
-.\.runtime\.venv\Scripts\python.exe -m pip install -r server\requirements.txt
-.\.runtime\.venv\Scripts\pythonw.exe tools\windows\launch_dba_workbench.py
-.\.runtime\.venv\Scripts\python.exe tools/windows/launch_dba_workbench_tauri.py --executable src-tauri/target/debug/dba-workbench-tauri.exe --work-dir '<现有测试目录>'
-```
-
-</details>
-
 ### 测试与构建
 
-浏览器测试默认使用 Edge。需要指定本机 Chromium 内核浏览器时，在测试进程中将环境变量 DBA_TEST_BROWSER 设为浏览器 EXE 的绝对路径。
+在仓库根目录用 PowerShell 7.4+ 执行。前端使用 Vitest，Rust 测试覆盖业务逻辑、数据库升级、旧版加密格式和 HTTP 接口。最后一条命令在隔离数据目录中启动内置服务，并用 Playwright 驱动 Edge。可将 `DBA_TEST_BROWSER` 设为其他 Chromium 内核浏览器的 EXE 绝对路径。
 
 ```powershell
 Push-Location frontend
 npm ci
-npm test -- --run
+npm test
 npm run build
 Pop-Location
-
-.\.runtime\.venv\Scripts\python.exe -m pip install -r server\requirements-dev.txt
-.\.runtime\.venv\Scripts\python.exe -m pytest
-cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml browser::contract_tests::playwright -- --exact --ignored --nocapture
 ```
 
-前端构建输出到 `server/frontend_dist`。Windows 安装包使用 [构建脚本](packaging/windows/build-installer.ps1) 生成：Rust Release EXE 内嵌前端，主安装包只包含原生宿主、完整预览引擎及 WebView2 引导程序。打包时仅移除 kkFileView 中 Windows 无法使用的 Linux JavaCPP 二进制依赖，校验保留库及预览资产完整性。浏览器服务与原生宿主一起编译，发布时只需安装程序及校验文件。Python 仍用于构建工具、兼容联调和历史数据测试。
+前端构建输出到 `server/frontend_dist`。执行 Rust 测试及编译桌面程序前需先生成该目录。验证真实 Office 文件转换时，先设置 `DBA_FILE_VIEWER_HOME`，再执行上述 Rust 测试。
 
-运行依赖使用基础版 Uvicorn；开发热重载使用的 `watchfiles` 单独列在 `server/requirements-dev.txt`，开发调试前请安装该清单。
+Windows [构建脚本](packaging/windows/build-installer.ps1) 使用 Cargo 和 Inno Setup 生成安装包。Rust Release EXE 内嵌前端和本机浏览器服务，安装包另含完整预览引擎及 WebView2 引导程序。[预览引擎裁剪脚本](packaging/windows/trim-viewer-platforms.ps1) 仅移除 Windows 无法使用的 Linux JavaCPP 二进制依赖，并校验保留库及预览资产。发布说明由 [PowerShell 脚本](tools/release-notes.ps1) 从 `CHANGELOG.md` 中提取。
 
 ## 反馈与贡献
 
