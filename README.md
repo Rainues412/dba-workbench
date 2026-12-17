@@ -15,14 +15,14 @@
 
 ## 界面预览
 
-**工作台总览**（演示数据）
+截图来自 `main` 分支的 Windows 桌面应用，内容为演示数据。
 
-![工作台总览，展示资产统计、近期任务和数据库类型分布](docs/screenshots/workbench-overview.png)
+![工作台总览，展示资产统计、近期任务和数据库类型分布](docs/screenshots/desktop-overview.png)
 
 <details>
 <summary>查看客户项目界面</summary>
 
-![客户项目清单，展示群聊平台、多人负责人和职责标签](docs/screenshots/customer-project-list.png)
+![客户项目清单，展示多个群聊、项目负责人和职责标签](docs/screenshots/customer-projects.png)
 
 </details>
 
