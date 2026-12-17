@@ -5,9 +5,7 @@ export default defineConfig({
   base: "/app-assets/",
   plugins: [react()],
   build: {
-    outDir: "../server/frontend_dist",
     assetsDir: "",
-    emptyOutDir: true,
     sourcemap: false,
   },
   test: {

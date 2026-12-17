@@ -110,7 +110,7 @@ fn customer_name_key(name: &str) -> String {
     type Readings = HashMap<char, Vec<(&'static str, &'static str)>>;
     static READINGS: LazyLock<Readings> = LazyLock::new(|| {
         let mut index = Readings::new();
-        for line in include_str!("../../server/backend/pinyin/readings.txt").lines() {
+        for line in include_str!("../resources/pinyin/readings.txt").lines() {
             let (reading, words) = line.split_once('\t').unwrap();
             for word in words.split_whitespace() {
                 index

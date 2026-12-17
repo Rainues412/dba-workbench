@@ -30,6 +30,40 @@ it("excludes agent files from source archives even with mixed case", () => {
   }
 });
 
+it("keeps local state and generated files out of Git without hiding source inputs", () => {
+  copyFileSync(join(root, ".gitignore"), join(dir, ".gitignore"));
+  execFileSync("git", ["init", "-q", dir]);
+  const local = [
+    "AGENTS.md",
+    "server/workspace.db",
+    "server/vault-backups/old.age",
+    ".runtime/webview/cache",
+    "local-capabilities.json",
+    "tools/windows/launch_dba_workbench_native.ps1",
+    ".env.local",
+    "frontend/dist/index.html",
+    "frontend/test-results/report.zip",
+    "frontend/playwright-report/index.html",
+    "src-tauri/target/release/app.exe",
+    "installer/setup.exe",
+    "backup.sqlite3-wal",
+    "private.key",
+  ];
+  const source = [
+    ".env.example",
+    "src-tauri/migrations/0001_schema.sql",
+    "src-tauri/resources/scan_rules.json",
+    "frontend/e2e/workbench.spec.ts",
+    "packaging/windows/build-installer.ps1",
+    "docs/screenshots/overview.png",
+  ];
+  const ignored = execFileSync("git", ["-C", dir, "check-ignore", "--no-index", "--stdin"], {
+    input: [...local, ...source].join("\n") + "\n",
+    encoding: "utf8",
+  });
+  expect(ignored.trim().split(/\r?\n/)).toEqual(local);
+});
+
 it("keeps application data by default during uninstall", () => {
   const script = readFileSync(join(root, "packaging/windows/installer.iss"), "utf8");
   expect(script).toContain("procedure CurUninstallStepChanged");
@@ -50,7 +84,7 @@ it("requires a unique changelog entry and only includes requested assets", () =>
       [
         "-NoProfile",
         "-File",
-        join(root, "tools/release-notes.ps1"),
+        join(root, "packaging/windows/release-notes.ps1"),
         "-Version",
         "v2.0.0",
         "-Repository",

@@ -5,10 +5,10 @@ use tauri::State;
 
 use crate::desktop_db::{self, Workspace};
 
-const STATS_SQL: &str = include_str!("../../server/backend/queries/dashboard/stats.sql");
-const TASKS_SQL: &str = include_str!("../../server/backend/queries/dashboard/recent_tasks.sql");
+const STATS_SQL: &str = include_str!("../resources/queries/dashboard/stats.sql");
+const TASKS_SQL: &str = include_str!("../resources/queries/dashboard/recent_tasks.sql");
 const DISTRIBUTION_SQL: &str =
-    include_str!("../../server/backend/queries/dashboard/database_distribution.sql");
+    include_str!("../resources/queries/dashboard/database_distribution.sql");
 
 #[derive(Serialize)]
 pub struct Stats {

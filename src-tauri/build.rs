@@ -40,7 +40,7 @@ fn main() {
         "cargo:rustc-env=DBA_APP_VERSION={}",
         std::env::var("VITE_APP_VERSION").unwrap_or_else(|_| "0.1.0".into())
     );
-    let root = std::path::Path::new("../server/backend/migrations");
+    let root = std::path::Path::new("migrations");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files: Vec<_> = std::fs::read_dir(root)
         .expect("read migrations")

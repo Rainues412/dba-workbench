@@ -618,7 +618,7 @@ fn convert_word(root: &Path, source: &Path) -> Result<PathBuf> {
             "-NoProfile",
             "-NonInteractive",
             "-EncodedCommand",
-            &script(include_str!("../../server/backend/word_export.ps1")),
+            &script(include_str!("../resources/word_export.ps1")),
         ])
         .env("DBA_WORD_SOURCE", source)
         .env("DBA_WORD_OUTPUT", &partial)
@@ -643,7 +643,7 @@ fn convert_word(root: &Path, source: &Path) -> Result<PathBuf> {
                 "-NoProfile",
                 "-NonInteractive",
                 "-EncodedCommand",
-                &script(include_str!("../../server/backend/word_cleanup.ps1")),
+                &script(include_str!("../resources/word_cleanup.ps1")),
             ])
             .env("DBA_WORD_PID_FILE", &owner)
             .stdout(Stdio::null())
@@ -783,7 +783,7 @@ fn existing_paths(conn: &Connection) -> Result<HashSet<String>> {
     Ok(paths)
 }
 fn rules() -> Value {
-    serde_json::from_str(include_str!("../../server/backend/scan_rules.json"))
+    serde_json::from_str(include_str!("../resources/scan_rules.json"))
         .expect("valid scan rules")
 }
 fn classify(path: &Path, rules: &Value) -> &'static str {

@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$', Options='None')][string]$Version,
     [Parameter(Mandatory)][ValidatePattern('^[\w.-]+/[\w.-]+$')][string]$Repository,
     [Parameter(Mandatory)][string]$OutputPath,
-    [string]$Changelog = (Join-Path $PSScriptRoot '../CHANGELOG.md'),
+    [string]$Changelog = (Join-Path $PSScriptRoot '../../CHANGELOG.md'),
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$Sha256,
     [switch]$NoAssets
 )

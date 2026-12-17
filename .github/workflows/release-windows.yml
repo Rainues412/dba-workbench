@@ -46,7 +46,7 @@ jobs:
       - name: Require versioned release notes
         shell: pwsh
         run: |
-          ./tools/release-notes.ps1 -Version $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY -OutputPath (Join-Path $env:RUNNER_TEMP "release-notes.md")
+          ./packaging/windows/release-notes.ps1 -Version $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY -OutputPath (Join-Path $env:RUNNER_TEMP "release-notes.md")
 
       - name: Build Windows installer outside the source tree
         shell: pwsh
@@ -78,7 +78,7 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $releaseInstaller -Algorithm SHA256).Hash
           Set-Content -LiteralPath $releaseChecksum -Value "$hash *$(Split-Path -Leaf $releaseInstaller)" -Encoding ascii
           $notes = Join-Path $env:RUNNER_TEMP "release-notes.md"
-          ./tools/release-notes.ps1 -Version $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY -OutputPath $notes -Sha256 $hash
+          ./packaging/windows/release-notes.ps1 -Version $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY -OutputPath $notes -Sha256 $hash
           gh release create $env:RELEASE_TAG `
             $releaseInstaller `
             $releaseChecksum `

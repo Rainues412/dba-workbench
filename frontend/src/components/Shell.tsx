@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
-import brandIcon from "../../../assets/dba-workbench-icon.svg";
+import brandIcon from "../assets/dba-workbench-icon.svg";
 import { AccountProfile } from "./AccountProfile";
 import { DesktopDragRegion, DesktopWindowControls, useDesktopWindow } from "./DesktopWindowControls";
 import { GlobalSearch } from "./GlobalSearch";

@@ -126,7 +126,11 @@ fn main() {
         let source = arguments
             .get(index + 1)
             .map(PathBuf::from)
-            .filter(|path| path.is_absolute() && path.join("src-tauri/Cargo.toml").is_file() && path.join("server/backend/migrations").is_dir())
+            .filter(|path| {
+                path.is_absolute()
+                    && path.join("src-tauri/Cargo.toml").is_file()
+                    && path.join("frontend/package.json").is_file()
+            })
             .expect("--source-root must point to a workbench checkout");
         for (name, path) in [
             ("DBA_NATIVE_SOURCE_ROOT", source.clone()),

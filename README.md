@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/dba-workbench-icon.svg" alt="" width="72">
+<img src="frontend/src/assets/dba-workbench-icon.svg" alt="" width="72">
 
 # DBA 工作台
 
@@ -65,9 +65,22 @@
 - **本机恢复**时，在备份列表选择「恢复」，验证当前主密码后确认。
 - **换机导入**前，先在新电脑设置主密码。选择「导入」，验证主密码后选取旧电脑的 `.age` 备份和对应的 `.key` 恢复密钥。备份和密钥请分开保管。
 
+## 源码目录
+
+| 目录 | 内容 |
+| --- | --- |
+| `frontend/` | React 前端、Vitest 测试和 Playwright 浏览器测试 |
+| `src-tauri/` | Rust 桌面程序、浏览器服务及测试，迁移 SQL 放在 `migrations/`，内嵌资源放在 `resources/` |
+| `packaging/windows/` | 安装包、预览引擎与发布说明的构建脚本 |
+| `vendor/kkFileView/` | 构建预览引擎所需的 Git 子模块 |
+| `docs/screenshots/` | 项目说明配图 |
+| `.github/workflows/` | 备用 Windows 发布流程 |
+
+源码模式首次启动时会创建本地数据目录。`server/`、`.runtime/`、编译产物和测试输出均不提交到 Git。
+
 ## 从源码运行
 
-原生桌面和浏览器共用 Rust 业务逻辑、SQLite 数据库和同一套前端。Tauri 窗口使用系统 WebView2，本机浏览器通过内置 HTTP 服务访问，两种模式运行时均无需另装 Python。从源码构建需要 Windows x64、PowerShell 7.4+、Rust MSVC 工具链和 Node.js 22.12+（推荐 24.x）。仓库只跟踪前端源码和依赖清单，首次拉取或前端更新后请先构建前端，再编译桌面程序。已发布安装包以对应版本说明为准。
+原生桌面和浏览器共用 Rust 业务逻辑、SQLite 数据库和同一套前端。Tauri 窗口使用系统 WebView2，本机浏览器通过内置 HTTP 服务访问，两种模式运行时均无需另装 Python。从源码构建需要 Windows x64、PowerShell 7.4+、Rust MSVC 工具链和 Node.js 22.12+（推荐 24.x）。首次拉取或前端更新后，请先构建前端，再编译桌面程序。已发布安装包以对应版本说明为准。
 
 ```powershell
 git clone --recurse-submodules https://github.com/Rainues412/dba-workbench.git
@@ -77,10 +90,10 @@ npm ci
 npm run build
 Pop-Location
 cargo build --release --locked --manifest-path src-tauri/Cargo.toml
-.\tools\windows\launch_dba_workbench_native.ps1 -HostPath src-tauri\target\release\dba-workbench-tauri.exe
+& .\src-tauri\target\release\dba-workbench-tauri.exe --source-root $PWD.Path
 ```
 
-该入口沿用源码目录的 `server/workspace.db`、`.runtime/webview`、启动偏好及目录授权。从旧版源码升级时请同步替换快捷方式指向的 EXE，旧宿主依赖已移除的 Python 入口。数据库迁移、个人资料、保险箱加密、备份、密保和文件能力均由 Rust 提供，两种模式共用 `server/backend/migrations` 中的 SQL，升级前保留旧库副本并拒绝未来版本数据库。
+该入口沿用源码目录的 `server/workspace.db`、`.runtime/webview`、启动偏好及目录授权。旧版宿主依赖已移除的源码路径，升级时请同步替换快捷方式指向的 EXE。数据库迁移、个人资料、保险箱加密、备份、密保和文件能力均由 Rust 提供，两种模式共用 `src-tauri/migrations` 中的 SQL，升级前保留旧库副本并拒绝未来版本数据库。
 
 「设置 → 窗口与启动」可调整开机自启、静默启动、关闭时最小化到托盘及**浏览器访问**。开机自启同步 Windows 启动应用状态，在系统中禁用后会显示关闭，可从工作台重新开启。浏览器访问默认关闭。开启时由工作台启动内置服务。可选择系统默认浏览器、检测到的浏览器或手动选择 EXE。开启后下次正常启动自动打开所选浏览器，关闭后下次启动恢复 Tauri 窗口；静默启动仍驻留托盘。服务只监听本机回环地址，与原生桌面使用同一数据库。服务启动失败时会退回桌面窗口。
 
@@ -116,9 +129,9 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml
 cargo test --release --locked --manifest-path src-tauri/Cargo.toml browser::contract_tests::playwright -- --exact --ignored --nocapture
 ```
 
-前端构建输出到 `server/frontend_dist`。执行 Rust 测试及编译桌面程序前需先生成该目录。验证真实 Office 文件转换时，先设置 `DBA_FILE_VIEWER_HOME`，再执行上述 Rust 测试。
+前端构建输出到 `frontend/dist`。执行 Rust 测试及编译桌面程序前需先生成该目录。验证真实 Office 文件转换时，先设置 `DBA_FILE_VIEWER_HOME`，再执行上述 Rust 测试。
 
-Windows [构建脚本](packaging/windows/build-installer.ps1) 使用 Cargo 和 Inno Setup 生成安装包。Rust Release EXE 内嵌前端和本机浏览器服务，安装包另含完整预览引擎及 WebView2 引导程序。[预览引擎裁剪脚本](packaging/windows/trim-viewer-platforms.ps1) 仅移除 Windows 无法使用的 Linux JavaCPP 二进制依赖，并校验保留库及预览资产。发布说明由 [PowerShell 脚本](tools/release-notes.ps1) 从 `CHANGELOG.md` 中提取。
+Windows [构建脚本](packaging/windows/build-installer.ps1) 使用 Cargo 和 Inno Setup 生成安装包。Rust Release EXE 内嵌前端和本机浏览器服务，安装包另含完整预览引擎及 WebView2 引导程序。[预览引擎裁剪脚本](packaging/windows/trim-viewer-platforms.ps1) 仅移除 Windows 无法使用的 Linux JavaCPP 二进制依赖，并校验保留库及预览资产。发布说明由 [PowerShell 脚本](packaging/windows/release-notes.ps1) 从 `CHANGELOG.md` 中提取。
 
 ## 反馈与贡献
 
