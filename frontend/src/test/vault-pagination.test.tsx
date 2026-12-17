@@ -6,8 +6,7 @@ import { Vault } from "../pages/Vault";
 const mocks = vi.hoisted(() => ({ encrypt: vi.fn(), decrypt: vi.fn(), unlock: vi.fn() }));
 vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({
-    session: { user: { id: 1 }, reauthenticated_until: "2099-01-01T00:00:00Z" },
-    reauthenticate: vi.fn(),
+    session: { user: { id: 1 }, vault_password_only: true },
   }),
 }));
 vi.mock("../vault/crypto", () => ({
@@ -32,7 +31,7 @@ beforeEach(() => {
   failSecondPage = false;
   deleted = new Set();
   deleteFailure = null;
-  mocks.unlock.mockResolvedValue(new Uint8Array(32));
+  mocks.unlock.mockImplementation(async (_, __, ___, grant) => { await grant("fixture"); return new Uint8Array(32); });
   mocks.decrypt.mockImplementation(async (_key, item) => ({
     site: `Site ${item.id}`,
     url: "",
@@ -51,16 +50,11 @@ beforeEach(() => {
     vi.fn(async (path: string, init?: RequestInit) => {
       requests.push(path);
       if (path === "/api/vault/profile")
-        return Response.json({ initialized: true, profile: { recovery_confirmed_at: "2026-01-01" } });
+        return Response.json({ initialized: true, questions_set: true, profile: { recovery_confirmed_at: "2026-01-01" } });
       if (path === "/api/vault/legacy/status") return Response.json({ backend_entries: 0 });
-      if (path === "/api/vault/captcha")
-        return Response.json({
-          challenge_id: "a".repeat(32),
-          image: "data:image/svg+xml;base64,PHN2Zy8+",
-          expires_in: 180,
-        });
-      if (path === "/api/vault/profile/recover" && init?.method === "PUT")
-        return Response.json({ updated_at: "2026-01-01" });
+      if (path === "/api/vault/auto-unlock") return Response.json({ enabled: false });
+      if (path === "/api/vault/unlock") return Response.json({ token: "test", expires_at: "2099-01-01T00:00:00Z" });
+      if (path.startsWith("/api/vault/unlock?")) return Response.json({});
       if (path.startsWith("/api/vault/items?")) {
         const page = Number(new URL(path, "http://localhost").searchParams.get("page"));
         if (page === 2 && failSecondPage) return Response.json({}, { status: 500 });
@@ -251,42 +245,6 @@ describe("vault complete loading, pagination and favorites", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
     expect(within(screen.getByRole("dialog")).getByLabelText("密码")).toHaveAttribute("type", "password");
-  });
-
-  it("recovers the master password from the locked gate after login-password and captcha verification", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    render(
-      <QueryClientProvider client={client}>
-        <Vault />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "忘记密码" }));
-    await screen.findByRole("img", { name: "本机验证码" });
-    fireEvent.change(screen.getByLabelText("登录密码"), { target: { value: "LoginPass9!" } });
-    const newPassword = screen.getByLabelText("新保险箱主密码");
-    const confirmation = screen.getByLabelText("确认新主密码");
-    expect(newPassword).toHaveAttribute("minlength", "6");
-    expect(screen.getByLabelText("登录密码")).toHaveAttribute("minlength", "9");
-    fireEvent.change(newPassword, { target: { value: "Short" } });
-    fireEvent.change(confirmation, { target: { value: "Short" } });
-    fireEvent.change(screen.getByPlaceholderText("输入 5 位验证码"), { target: { value: "AAAAA" } });
-    fireEvent.submit(newPassword.closest("form")!);
-    expect(screen.getByRole("alert")).toHaveTextContent("新主密码至少 6 位");
-    expect(requests).not.toContain("/api/vault/profile/recover");
-    fireEvent.change(newPassword, { target: { value: "Vault6" } });
-    fireEvent.change(confirmation, { target: { value: "Vault6" } });
-    fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
-    await screen.findByText("保险箱主密码已重置，请使用新密码解锁");
-    expect(requests).toContain("/api/vault/profile/recover");
-    const recoverCall = vi.mocked(fetch).mock.calls.find(([path]) => path === "/api/vault/profile/recover");
-    expect(JSON.parse(String(recoverCall?.[1]?.body))).toMatchObject({
-      new_master_password: "Vault6",
-      login_password: "LoginPass9!",
-      captcha_id: "a".repeat(32),
-      captcha_code: "AAAAA",
-    });
-    expect(screen.getByRole("heading", { name: "保险箱已锁定" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "修改主密码" })).not.toBeInTheDocument();
   });
 
   it("sorts cards by name with natural case-insensitive ordering", async () => {
@@ -483,11 +441,11 @@ describe("vault complete loading, pagination and favorites", () => {
 
   it("zeros the active key and removes decrypted entries when locked", async () => {
     const key = new Uint8Array(32).fill(7);
-    mocks.unlock.mockResolvedValue(key);
+    mocks.unlock.mockImplementation(async (_, __, ___, grant) => { await grant("fixture"); return key; });
     await unlock();
     await screen.findByRole("heading", { name: "Site 1" });
     fireEvent.click(screen.getByRole("button", { name: "立即锁定" }));
-    expect(screen.getByRole("heading", { name: "保险箱已锁定" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "解锁保险箱" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Site 1" })).not.toBeInTheDocument();
     expect(key.every((value) => value === 0)).toBe(true);
     expect(screen.getByText("保险箱已锁定", { selector: ".alert span" })).toBeInTheDocument();
@@ -507,7 +465,7 @@ describe("vault complete loading, pagination and favorites", () => {
     await act(async () => {
       rejectDecrypt(new Error("late decrypt error"));
     });
-    expect(screen.getByRole("heading", { name: "保险箱已锁定" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "解锁保险箱" })).toBeInTheDocument();
     expect(screen.queryByText("密文校验失败，保险箱已锁定")).not.toBeInTheDocument();
   });
 });

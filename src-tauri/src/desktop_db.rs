@@ -64,7 +64,18 @@ impl<T> Page<T> {
 pub struct Workspace {
     pub path: PathBuf,
     pub origin: tauri::Url,
-    pub native_session: Option<String>,
+    native_session: String,
+}
+
+impl Workspace {
+    pub fn open(path: PathBuf, origin: tauri::Url) -> Result<Self> {
+        let native_session = crate::native_runtime::create_session(&path)?;
+        Ok(Self {
+            path,
+            origin,
+            native_session,
+        })
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -158,35 +169,20 @@ pub fn query_rows(
     rows.collect()
 }
 
-pub fn session_token(caller: &Caller, workspace: &Workspace) -> Result<Option<String>> {
-    let Caller::Desktop(window) = caller else {
-        return workspace
-            .native_session
-            .clone()
-            .map(Some)
-            .ok_or_else(CommandError::unauthorized);
-    };
-    let current = window.url().map_err(|_| CommandError::unauthorized())?;
-    if window.label() != "main" || current.origin() != workspace.origin.origin() {
-        return Err(CommandError::unauthorized());
+pub fn session_token(caller: &Caller, workspace: &Workspace) -> Result<String> {
+    if let Caller::Desktop(window) = caller {
+        let current = window.url().map_err(|_| CommandError::unauthorized())?;
+        if window.label() != "main" || current.origin() != workspace.origin.origin() {
+            return Err(CommandError::unauthorized());
+        }
     }
-    if let Some(token) = &workspace.native_session {
-        return Ok(Some(token.clone()));
-    }
-    let cookies = window
-        .cookies_for_url(workspace.origin.clone())
-        .map_err(|_| CommandError::storage())?;
-    Ok(cookies
-        .into_iter()
-        .find(|cookie| cookie.name() == "dba_session")
-        .map(|cookie| cookie.value().to_owned()))
+    Ok(workspace.native_session.clone())
 }
 
 fn session(
     connection: &Connection,
-    token: Option<&str>,
+    token: &str,
 ) -> rusqlite::Result<Option<(i64, String, String, i64)>> {
-    let Some(token) = token else { return Ok(None) };
     connection.query_row(
         "SELECT s.id, u.username, s.csrf_hash, u.id FROM sessions s
          JOIN users u ON u.id = s.user_id
@@ -229,8 +225,7 @@ pub async fn read_user<T: Send + 'static>(
         let mut conn = Connection::open_with_flags(path, flags)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         let tx = conn.transaction_with_behavior(behavior)?;
-        let (_, _, _, user_id) =
-            session(&tx, token.as_deref())?.ok_or_else(CommandError::unauthorized)?;
+        let (_, _, _, user_id) = session(&tx, &token)?.ok_or_else(CommandError::unauthorized)?;
         let result = query(&tx, user_id)?;
         tx.commit()?;
         Ok(result)
@@ -277,7 +272,7 @@ pub async fn write_user<T: Send + 'static>(
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (actor, result) = match session(&tx, token.as_deref())? {
+        let (actor, result) = match session(&tx, &token)? {
             None => ("local-user".into(), Err(CommandError::unauthorized())),
             Some((session_id, actor, csrf_hash, user_id)) => {
                 tx.execute(
@@ -322,7 +317,7 @@ pub async fn external_user<T: Send + 'static>(
     let path = workspace.path.clone();
     let source = window.audit_source();
     tauri::async_runtime::spawn_blocking(move || {
-        external_change(&path, token.as_deref(), &csrf_token, source, change)
+        external_change(&path, &token, &csrf_token, source, change)
     })
     .await
     .map_err(|_| CommandError::storage())?
@@ -330,7 +325,7 @@ pub async fn external_user<T: Send + 'static>(
 
 pub(crate) fn external_change<T>(
     path: &Path,
-    token: Option<&str>,
+    token: &str,
     csrf_token: &str,
     source: &str,
     change: impl FnOnce(i64) -> Result<T>,

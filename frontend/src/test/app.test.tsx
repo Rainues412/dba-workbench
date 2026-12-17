@@ -6,20 +6,19 @@ import { startVaultAutoLock, VAULT_IDLE_TIMEOUT_MS } from "../vault/autoLock";
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("application shell", () => {
-  it("propts for the desktop launcher when the local session is missing", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ authenticated: false, setup_required: false })));
+  it("prompts for the desktop launcher when the local session is missing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ authenticated: false })));
     render(<App />);
     expect(await screen.findByText("请从桌面快捷方式打开 DBA 工作台。")).toBeInTheDocument();
     expect(screen.queryByLabelText("用户名")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("登录密码")).not.toBeInTheDocument();
   });
 
-  it("shows first-owner setup only when enabled by the development server", async () => {
+  it("ignores obsolete development login flags", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ authenticated: false, setup_required: true, manual_login_available: true }), { status: 200, headers: { "Content-Type": "application/json" } })));
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "创建首位 Owner" })).toBeInTheDocument();
-    expect(screen.getByLabelText("登录密码")).toHaveAttribute("type", "password");
-    expect(screen.getByLabelText("登录密码")).toHaveAttribute("minlength", "9");
+    expect(await screen.findByText("请从桌面快捷方式打开 DBA 工作台。")).toBeInTheDocument();
+    expect(screen.queryByLabelText("登录密码")).not.toBeInTheDocument();
     expect(screen.queryByText("系统故障")).not.toBeInTheDocument();
   });
 });

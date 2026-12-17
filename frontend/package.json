@@ -31,8 +31,10 @@
     "tocbot": "4.36.8"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.3",
+    "@types/node": "24.19.5",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.1.2",

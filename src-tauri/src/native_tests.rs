@@ -113,7 +113,7 @@ fn desktop_effects_release_the_writer_and_preserve_security_and_audit() {
     )
     .unwrap();
 
-    crate::desktop_db::external_change(&f.state.db, Some(&token), csrf, "tauri", |user| {
+    crate::desktop_db::external_change(&f.state.db, &token, csrf, "tauri", |user| {
         assert_eq!(user, 1);
         let mut peer = Connection::open(&f.state.db)?;
         peer.busy_timeout(std::time::Duration::from_millis(100))?;
@@ -124,8 +124,8 @@ fn desktop_effects_release_the_writer_and_preserve_security_and_audit() {
     })
     .unwrap();
     for (session, csrf, expected) in [
-        (Some("invalid-session"), csrf, 401),
-        (Some(token.as_str()), "invalid-csrf", 403),
+        ("invalid-session", csrf, 401),
+        (token.as_str(), "invalid-csrf", 403),
     ] {
         let error = crate::desktop_db::external_change(
             &f.state.db,
@@ -137,14 +137,11 @@ fn desktop_effects_release_the_writer_and_preserve_security_and_audit() {
         .unwrap_err();
         assert_eq!(status(error), expected);
     }
-    let error = crate::desktop_db::external_change(
-        &f.state.db,
-        Some(&token),
-        csrf,
-        "tauri",
-        |_| -> Result<()> { Err(crate::desktop_db::CommandError::new(503, "service failed")) },
-    )
-    .unwrap_err();
+    let error =
+        crate::desktop_db::external_change(&f.state.db, &token, csrf, "tauri", |_| -> Result<()> {
+            Err(crate::desktop_db::CommandError::new(503, "service failed"))
+        })
+        .unwrap_err();
     assert_eq!(status(error), 503);
     let outcomes = crate::desktop_db::query_rows(&conn, "SELECT result FROM audit_events WHERE action='native-request' AND source='tauri' ORDER BY id", []).unwrap();
     assert_eq!(
@@ -341,6 +338,98 @@ fn native_backup_restore_and_recovery_keep_data_keys_compatible() {
     );
 }
 #[test]
+fn backup_retention_separates_safety_copies_and_rejects_stale_restores() {
+    let mut f = Fixture::new();
+    let (_, key, dek) = f.setup();
+    let token = f.unlock(&key);
+    let snapshot = f
+        .call("GET", "/api/vault/backup", Value::Null, &token)
+        .unwrap();
+    f.call(
+        "POST",
+        "/api/vault/items",
+        item(&dek, "native_item_00000002", &crypto::random(12)),
+        &token,
+    )
+    .unwrap();
+    let error = f
+        .call(
+            "POST",
+            "/api/vault/backup/restore",
+            json!({
+                "confirm": "RESTORE", "wrapping_key": crypto::encoded(&key),
+                "expected_digest": snapshot["digest"], "items": snapshot["items"]
+            }),
+            &token,
+        )
+        .unwrap_err();
+    assert_eq!(status(error), 409);
+    assert_eq!(
+        f.call("GET", "/api/vault/backup", Value::Null, &token)
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    f.call(
+        "PUT",
+        "/api/vault/backup-settings",
+        json!({"interval_hours":0, "retention":3}),
+        "",
+    )
+    .unwrap();
+    let conn = Connection::open(&f.state.db).unwrap();
+    let data = &f.state.root;
+    assert!(backups::scheduled(&conn, data, 1, false).unwrap().is_none());
+    for _ in 0..6 {
+        backups::save(&conn, data, 1, "safety").unwrap();
+        backups::save(&conn, data, 1, "manual").unwrap();
+    }
+    let entries = backups::entries(&conn, data, 1).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry["kind"] == "safety")
+            .count(),
+        5
+    );
+    assert_eq!(entries.len(), 8);
+}
+
+#[test]
+fn auto_unlock_respects_explicit_lock_and_credential_removal() {
+    let mut f = Fixture::new();
+    let (_, key, _) = f.setup();
+    let token = f.unlock(&key);
+    let path = "/api/vault/auto-unlock";
+    assert!(f.call("PUT", path, json!({"enabled":true}), "").is_err());
+    f.call("PUT", path, json!({"enabled":true}), &token)
+        .unwrap();
+    f.call(
+        "DELETE",
+        "/api/vault/unlock?block_auto_unlock=false",
+        Value::Null,
+        &token,
+    )
+    .unwrap();
+    let grant = f.call("POST", path, Value::Null, "").unwrap();
+    let renewed = grant["token"].as_str().unwrap();
+    assert!(renewed != token);
+    f.call("DELETE", "/api/vault/unlock", Value::Null, renewed)
+        .unwrap();
+    assert!(f.call("POST", path, Value::Null, "").unwrap().is_null());
+    let token = f.unlock(&key);
+    f.call("PUT", path, json!({"enabled":false}), &token)
+        .unwrap();
+    assert_eq!(
+        f.call("GET", path, Value::Null, "").unwrap()["enabled"],
+        false
+    );
+    assert!(f.call("POST", path, Value::Null, "").unwrap().is_null());
+}
+
+#[test]
 fn native_failed_verification_survives_runtime_restart() {
     let mut f = Fixture::new();
     let _ = f.setup();
@@ -432,6 +521,20 @@ fn native_profile_and_scan_preserve_text_and_capability_boundaries() {
     let response = client.get(url).header("Range", "bytes=0-3").send().unwrap();
     assert_eq!(response.status(), 206);
     assert_eq!(response.bytes().unwrap().len(), 4);
+    fs::write(source.join("inside.png"), b"local-image").unwrap();
+    let assets = preview["asset_url"].as_str().unwrap();
+    let image = client
+        .get(format!("{assets}?path=inside.png"))
+        .send()
+        .unwrap();
+    assert_eq!(image.status(), 200);
+    assert_eq!(image.bytes().unwrap().as_ref(), b"local-image");
+    assert!(!client
+        .get(format!("{assets}?path=other.sql"))
+        .send()
+        .unwrap()
+        .status()
+        .is_success());
     fs::write(f.home.join("allowed/outside.png"), b"test-only-image").unwrap();
     let asset = format!(
         "{}?path=../../outside.png",
@@ -455,51 +558,49 @@ fn native_profile_and_scan_preserve_text_and_capability_boundaries() {
     assert_eq!(profile["specialties"], json!(["SQL"]));
 }
 #[test]
-fn native_exports_interoperability_fixture_when_requested() {
-    let Some(output) = std::env::var_os("DBA_NATIVE_COMPAT_OUTPUT") else {
-        return;
-    };
-    let mut f = Fixture::new();
-    let (profile, key, dek) = f.setup();
-    let token = f.unlock(&key);
-    let entry = item(&dek, "native_compat_000001", &crypto::random(12));
-    f.call("POST", "/api/vault/items", entry, &token).unwrap();
-    let backup = f
-        .call("POST", "/api/vault/backups", Value::Null, "")
-        .unwrap();
-    windows::save_credential(
-        &f.state.db,
-        1,
-        profile["wrapped_dek"].as_str().unwrap(),
-        &key,
-    )
-    .unwrap();
-    let conn = Connection::open(&f.state.db).unwrap();
-    let key_record = backups::key(&conn, 1, profile["recovery_wrapped_dek"].as_str().unwrap())
+fn legacy_python_format_vectors() {
+    // Non-secret synthetic bytes 0..32, encoded by argon2-cffi and cryptography.
+    let profile = json!({"wrapped_dek_nonce": "AAECAwQFBgcICQoL", "wrapped_dek": "jimZe4imRGzWa5NU_-5QtTsGtdIdzAvoEHbhI5kSaD4simyBex5mRuCF-8YwZpXC", "kdf_salt": "AAECAwQFBgcICQoLDA0ODw", "kdf_memory_kib": 65536, "kdf_iterations": 3, "kdf_parallelism": 1});
+    let key = crypto::derive("legacy-fixture", &profile).unwrap();
+    let bytes: Vec<u8> = (0..32).collect();
+    assert_eq!(
+        &*crypto::decrypt_profile(&profile, &key, 1).unwrap(),
+        &bytes
+    );
+    assert!(crypto::decrypt_profile(&profile, &key, 2).is_err());
+    assert!(crypto::verify_answer("test-answer","$argon2id$v=19$m=65536,t=3,p=4$AAECAwQFBgcICQoLDA0ODw$LLh7/IANp7zRCsFCN87RZiGIzEm4yQj47WtxI6ka3Uk"));
+    let fernet = fernet::Fernet::new(&(crypto::encoded(&bytes) + "=")).unwrap();
+    assert_eq!(fernet.decrypt("gAAAAABrImiote4NX5h5qGox4CrQhjD1mX7stv71uhPRKsB2CZIXD-jeb0FETrMtfmAdy4Gu57huuOJSnT65PykiKyUVHVqqvWMPdjS1O85DvXeGco321cc=").unwrap(), b"legacy-compatibility");
+    let document = json!({"z":[{"b":1,"a":2}],"a":"中文"});
+    assert_eq!(
+        String::from_utf8(backups::canonical(&document)).unwrap(),
+        r#"{"a":"中文","z":[{"a":2,"b":1}]}"#
+    );
+}
+
+#[test]
+fn device_key_and_file_identity_are_bound_to_their_source() {
+    let f = Fixture::new();
+    let db = &f.state.db;
+    let key = crypto::random(32);
+    windows::save_credential(db, 1, "test-profile", &key).unwrap();
+    assert_eq!(
+        &*windows::credential(db, 1, "test-profile").unwrap().unwrap(),
+        &key
+    );
+    assert!(windows::credential(db, 1, "other-profile")
         .unwrap()
-        .unwrap();
-    let path = backups::existing(&f.state.root, backup["filename"].as_str().unwrap()).unwrap();
-    let document = backups::snapshot(&conn, 1).unwrap();
-    let value = json!({"database":f.state.db,"root":f.state.root,"home":f.home,"profile":profile,"wrapping_key":crypto::encoded(&key),"data_key":crypto::encoded(&dek),"backup_path":path,"backup_key":key_record,"snapshot":document,"digest":backups::digest(&document),"file_id":windows::file_id(&path).unwrap()});
-    fs::write(output, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
-    f.keep = true;
-    if let Some(python) = std::env::var_os("DBA_NATIVE_PYTHON") {
-        let script="import sys,json,pathlib; sys.path.insert(0,sys.argv[2]); from backend import database; value=json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')); database.DB_PATH=value['database']; from backend import vault_device; import base64; expected=base64.urlsafe_b64decode(value['wrapping_key']+'='); assert vault_device.read_key(1,value['profile']['wrapped_dek'])==expected; print('Python read native Windows credential')";
-        let output = std::env::var_os("DBA_NATIVE_COMPAT_OUTPUT").unwrap();
-        let server = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("server");
-        assert!(std::process::Command::new(python)
-            .args(["-c", script])
-            .arg(output)
-            .arg(server)
-            .status()
-            .unwrap()
-            .success());
-    }
-    // The interop runner verifies a temporary Windows credential separately;
-    // fixtures never leave a credential installed after this test process.
+        .is_none());
+    let copy = f.home.join("other");
+    fs::write(&copy, b"fixture").unwrap();
+    assert_ne!(
+        windows::file_id(db).unwrap(),
+        windows::file_id(&copy).unwrap()
+    );
+    windows::delete_credential(db, 1).unwrap();
+    assert!(windows::credential(db, 1, "test-profile")
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -568,51 +669,6 @@ fn native_real_viewer_converts_office_without_python_when_requested() {
     );
     f.keep = false;
 }
-#[test]
-fn native_reads_python_crypto_fixture_when_requested() {
-    let Some(input) = std::env::var_os("DBA_PYTHON_COMPAT_INPUT") else {
-        return;
-    };
-    let value: Value = serde_json::from_slice(&fs::read(input).unwrap()).unwrap();
-    let key = crypto::derive("python-test-master", &value["profile"]).unwrap();
-    let dek = crypto::decoded(value["data_key"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        &*crypto::decrypt_profile(&value["profile"], &key, 1).unwrap(),
-        &dek
-    );
-    assert!(crypto::verify_answer(
-        "python-answer",
-        value["answer_hash"].as_str().unwrap()
-    ));
-    let private = fs::read_to_string(
-        PathBuf::from(value["root"].as_str().unwrap()).join(".vault_recovery_private.pem"),
-    )
-    .unwrap();
-    assert!(private.starts_with("-----BEGIN PRIVATE KEY-----"));
-    assert_eq!(
-        &*crypto::recover(
-            std::path::Path::new(value["root"].as_str().unwrap()),
-            value["recovery_envelope"].as_str().unwrap()
-        )
-        .unwrap(),
-        &dek
-    );
-    let fernet = fernet::Fernet::new(value["fernet_key"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        fernet
-            .decrypt(value["fernet_token"].as_str().unwrap())
-            .unwrap(),
-        b"python-test-secret"
-    );
-    let db = PathBuf::from(value["database"].as_str().unwrap());
-    let profile = &value["profile"];
-    let credential = windows::credential(&db, 1, profile["wrapped_dek"].as_str().unwrap())
-        .unwrap()
-        .unwrap();
-    assert_eq!(&*credential, &*key);
-    windows::delete_credential(&db, 1).unwrap();
-}
-
 #[test]
 fn native_scan_indexes_sources_and_previews_without_persisting_contents() {
     let mut f = Fixture::new();

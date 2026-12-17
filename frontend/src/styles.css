@@ -2468,26 +2468,6 @@ body:has(.desktop-shell) #workbench-date-portal {
   min-width: 0;
   gap: 0.4rem;
 }
-.reauth-countdown {
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.reauth-state {
-  display: grid;
-  justify-items: start;
-  gap: 0.35rem;
-}
-.vault-editor-reauth-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-}
-.vault-editor-reauth-controls > input {
-  flex: 1 1 220px;
-  min-width: 0;
-}
 :is(.vault-category-field, .choice-field) {
   position: relative;
   display: grid;
@@ -2566,30 +2546,6 @@ body:has(.desktop-shell) #workbench-date-portal {
   transform: translateY(-50%);
   color: var(--muted);
 }
-.captcha-row {
-  display: grid;
-  grid-template-columns: 164px minmax(150px, 1fr) 38px;
-  align-items: center;
-  gap: 0.6rem;
-}
-.captcha-row img,
-.captcha-placeholder {
-  width: 164px;
-  height: 52px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-soft);
-}
-.captcha-placeholder {
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-  font-size: 0.72rem;
-}
-.captcha-row .icon-button {
-  border: 1px solid var(--border);
-  background: var(--surface);
-}
 /* Authentication */
 .auth-layout {
   min-height: 100vh;
@@ -2597,178 +2553,7 @@ body:has(.desktop-shell) #workbench-date-portal {
   grid-template-columns: minmax(420px, 0.95fr) minmax(480px, 1.05fr);
   background: var(--surface);
 }
-.auth-showcase {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: clamp(2rem, 5vw, 4.5rem);
-  overflow: hidden;
-  color: #edf3ff;
-  background:
-    radial-gradient(circle at 76% 20%, rgb(83 120 231 / 44%), transparent 28%),
-    radial-gradient(circle at 20% 80%, rgb(39 153 190 / 18%), transparent 32%),
-    linear-gradient(145deg, #101b34, #172c58 65%, #1d3976);
-}
-.auth-showcase::before,
-.auth-showcase::after {
-  content: "";
-  position: absolute;
-  border: 1px solid rgb(255 255 255 / 8%);
-  border-radius: 50%;
-}
-.auth-showcase::before {
-  width: 420px;
-  height: 420px;
-  right: -230px;
-  top: -180px;
-  box-shadow:
-    0 0 0 60px rgb(255 255 255 / 2%),
-    0 0 0 120px rgb(255 255 255 / 2%);
-}
-.auth-showcase::after {
-  width: 250px;
-  height: 250px;
-  left: -130px;
-  bottom: -120px;
-}
-.auth-showcase > * {
-  position: relative;
-  z-index: 1;
-}
-.auth-brand {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-}
-.auth-brand .brand-mark {
-  width: 50px;
-  height: 50px;
-  border-radius: 15px;
-}
-.auth-brand strong,
-.auth-brand small {
-  display: block;
-}
-.auth-brand strong {
-  font-size: 1rem;
-}
-.auth-brand small {
-  margin-top: 0.2rem;
-  color: #8da3cb;
-  font-size: 0.62rem;
-  font-weight: 700;
-  letter-spacing: 0.13em;
-}
-.auth-message {
-  max-width: 590px;
-}
-.auth-orbit {
-  display: grid;
-  place-items: center;
-  width: 72px;
-  height: 72px;
-  margin-bottom: 1.2rem;
-  border: 1px solid rgb(255 255 255 / 12%);
-  border-radius: 22px;
-  color: #a9c1ff;
-  background: rgb(255 255 255 / 6%);
-  box-shadow: 0 20px 45px rgb(0 0 0 / 12%);
-}
-.auth-message .eyebrow {
-  color: #8eaaff;
-}
-.auth-message h2 {
-  margin-bottom: 1rem;
-  color: #fff;
-  font-size: clamp(2rem, 3.6vw, 3.35rem);
-  line-height: 1.12;
-  letter-spacing: -0.05em;
-}
-.auth-message > p:last-child {
-  max-width: 540px;
-  margin-bottom: 0;
-  color: #a8b8d4;
-  line-height: 1.75;
-}
-.auth-features {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.7rem;
-}
-.auth-features span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.55rem 0.75rem;
-  border: 1px solid rgb(255 255 255 / 10%);
-  border-radius: 999px;
-  color: #bdcbea;
-  background: rgb(255 255 255 / 4%);
-  font-size: 0.7rem;
-}
-.auth-panel {
-  display: grid;
-  place-items: center;
-  padding: clamp(1.5rem, 5vw, 5rem);
-  background: var(--surface);
-}
-.auth-card {
-  width: min(430px, 100%);
-}
-.auth-card h1 {
-  margin-bottom: 0.65rem;
-}
-.auth-description {
-  margin-bottom: 1.75rem;
-  line-height: 1.65;
-}
-.auth-mobile-brand {
-  display: none;
-  align-items: center;
-  gap: 0.65rem;
-  margin-bottom: 2rem;
-}
-.auth-form {
-  gap: 1rem;
-}
-.auth-form label {
-  color: var(--text);
-}
-.auth-submit {
-  width: 100%;
-  min-height: 46px;
-  margin-top: 0.25rem;
-}
-.auth-footnote {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  margin: 1.1rem 0 0;
-  color: var(--muted-soft);
-  font-size: 0.67rem;
-}
 /* Vault */
-.reauth-panel {
-  display: grid;
-  grid-template-columns: 48px minmax(220px, 1fr) minmax(280px, 0.85fr) auto;
-  align-items: center;
-  gap: 1rem;
-}
-.reauth-panel h2,
-.reauth-panel p {
-  margin-bottom: 0.22rem;
-}
-.reauth-panel form {
-  display: flex;
-  gap: 0.55rem;
-}
-.reauth-panel form .button {
-  min-width: 104px;
-  white-space: nowrap;
-}
-.reauth-icon,
 .vault-gate-icon,
 .callout-icon,
 .vault-item-icon {
@@ -2776,11 +2561,6 @@ body:has(.desktop-shell) #workbench-date-portal {
   place-items: center;
   color: var(--primary);
   background: var(--primary-soft);
-}
-.reauth-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 13px;
 }
 .vault-gate {
   padding-block: 2.7rem;
@@ -2992,27 +2772,6 @@ body:has(.desktop-shell) #workbench-date-portal {
   .vault-toolbar > .button-row {
     justify-content: flex-start;
   }
-}
-.vault-lock-hint {
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 0.4rem;
-  width: min(460px, 100%);
-  margin: 0.85rem auto 0;
-  color: var(--muted);
-  font-size: 0.75rem;
-  line-height: 1.6;
-  text-align: left;
-}
-.vault-lock-hint > svg {
-  flex: none;
-  margin-top: 0.2em;
-}
-.vault-lock-hint-part {
-  display: inline-block;
-  max-width: 100%;
-  vertical-align: top;
 }
 .vault-forgot-link {
   justify-self: start;
@@ -5153,18 +4912,6 @@ input[type="checkbox"] {
   .auth-layout {
     grid-template-columns: minmax(330px, 0.8fr) minmax(430px, 1.2fr);
   }
-  .auth-showcase {
-    padding: 2rem;
-  }
-  .auth-message h2 {
-    font-size: 2.25rem;
-  }
-  .reauth-panel {
-    grid-template-columns: 44px 1fr auto;
-  }
-  .reauth-panel form {
-    grid-column: 1 / -1;
-  }
 }
 @media (max-width: 720px) {
   .topbar {
@@ -5305,40 +5052,12 @@ input[type="checkbox"] {
   .auth-layout {
     grid-template-columns: 1fr;
   }
-  .auth-showcase {
-    display: none;
-  }
-  .auth-panel {
-    min-height: 100vh;
-    padding: 1.25rem;
-    background: radial-gradient(circle at top, var(--primary-soft), var(--surface) 48%);
-  }
-  .auth-mobile-brand {
-    display: flex;
-  }
-  .reauth-panel {
-    grid-template-columns: 42px 1fr;
-  }
-  .reauth-panel > .reauth-state {
-    justify-self: start;
-    grid-column: 2;
-  }
-  .reauth-panel form {
-    flex-direction: column;
-  }
   .vault-grid {
     grid-template-columns: 1fr;
     padding-inline: 0.75rem;
   }
   .modal:not(.customer-modal, .scan-import-dialog, .profile-dialog) {
     padding: 1rem;
-  }
-  .captcha-row {
-    grid-template-columns: 1fr 38px;
-  }
-  .captcha-row img,
-  .captcha-placeholder {
-    grid-column: 1 / -1;
   }
   .global-search {
     width: min(260px, 42vw);

@@ -3,7 +3,7 @@
   "identifier": "workbench",
   "description": "Local workbench data and window controls",
   "windows": ["main"],
-  "remote": { "urls": ["http://127.0.0.1:*/*", "http://dba.localhost/*"] },
+  "remote": { "urls": ["http://dba.localhost/*"] },
   "permissions": [
     "core:window:allow-close",
     "core:window:allow-is-maximized",

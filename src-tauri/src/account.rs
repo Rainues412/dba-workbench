@@ -11,19 +11,16 @@ use crate::desktop_db::{self, query_rows, CommandError, Result, Workspace};
 
 #[tauri::command]
 pub async fn account_status(window: Caller, workspace: State<'_, Workspace>) -> Result<Value> {
-    let Some(token) = desktop_db::session_token(&window, &workspace)? else {
-        return Ok(json!({"authenticated": false, "setup_required": false}));
-    };
+    let token = desktop_db::session_token(&window, &workspace)?;
     let path = workspace.path.clone();
-    let native = workspace.native_session.is_some();
     tauri::async_runtime::spawn_blocking(move || {
         let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if native {tx.execute("UPDATE sessions SET expires_at=strftime('%Y-%m-%dT%H:%M:%S+00:00','now','+12 hours') WHERE token_hash=?1",[hex::encode(Sha256::digest(&token))])?;}
+        tx.execute("UPDATE sessions SET expires_at=strftime('%Y-%m-%dT%H:%M:%S+00:00','now','+12 hours') WHERE token_hash=?1",[hex::encode(Sha256::digest(&token))])?;
         let row = query_rows(&tx,
-            "SELECT s.id, s.reauthenticated_until, u.id AS user_id,
+            "SELECT s.id, u.id AS user_id,
                 CASE WHEN u.is_active <> 0 AND datetime(s.expires_at) > CURRENT_TIMESTAMP THEN 1 ELSE 0 END AS valid,
                 GROUP_CONCAT(r.name) AS roles
              FROM sessions s JOIN users u ON u.id = s.user_id
@@ -31,24 +28,23 @@ pub async fn account_status(window: Caller, workspace: State<'_, Workspace>) -> 
              WHERE s.token_hash = ?1 GROUP BY s.id",
             [hex::encode(Sha256::digest(&token))],
         )?.pop();
-        let Some(row) = row else { return Ok(json!({"authenticated": false, "setup_required": false})); };
+        let Some(row) = row else { return Ok(json!({"authenticated": false})); };
         let session_id = row["id"].as_i64().ok_or_else(CommandError::storage)?;
         if row["valid"].as_i64() != Some(1) {
             tx.execute("DELETE FROM sessions WHERE id = ?1", [session_id])?;
             tx.commit()?;
-            return Ok(json!({"authenticated": false, "setup_required": false}));
+            return Ok(json!({"authenticated": false}));
         }
         tx.execute("UPDATE sessions SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now') WHERE id = ?1", [session_id])?;
         tx.commit()?;
-        // Match the existing server's CSRF derivation for the same HttpOnly session.
+        // Keep the CSRF derivation aligned with create_session.
         let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes()).map_err(|_| CommandError::storage())?;
         mac.update(b"dba-workbench-csrf-v1");
         let roles: Vec<&str> = row["roles"].as_str().unwrap_or_default().split(',').filter(|role| !role.is_empty()).collect();
         Ok(json!({
-            "authenticated": true, "setup_required": false, "vault_password_only": true, "reauth_minutes": 30,"desktop":native,
+            "authenticated": true, "vault_password_only": true, "desktop":true,
             "user": { "id": row["user_id"], "roles": roles },
             "csrf_token": hex::encode(mac.finalize().into_bytes()),
-            "reauthenticated_until": row["reauthenticated_until"],
         }))
     }).await.map_err(|_| CommandError::storage())?
 }

@@ -368,3 +368,6 @@ mod tests {
         assert!(send(TestRequest::new().with_header(header("Host", "localhost"))).is_err());
     }
 }
+
+#[cfg(test)]
+mod contract_tests;

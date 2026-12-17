@@ -53,9 +53,8 @@ fn open_external(url: &Url) {
     }
 }
 
-fn close_to_tray(settings: Option<&Path>) -> bool {
-    settings
-        .and_then(|path| fs::read_to_string(path).ok())
+fn close_to_tray(settings: &Path) -> bool {
+    fs::read_to_string(settings).ok()
         .and_then(|contents| serde_json::from_str::<serde_json::Value>(&contents).ok())
         .and_then(|settings| settings.get("close_to_tray")?.as_bool())
         .unwrap_or(true)
@@ -127,7 +126,7 @@ fn main() {
         let source = arguments
             .get(index + 1)
             .map(PathBuf::from)
-            .filter(|path| path.is_absolute() && path.join("server/main.py").is_file())
+            .filter(|path| path.is_absolute() && path.join("src-tauri/Cargo.toml").is_file() && path.join("server/backend/migrations").is_dir())
             .expect("--source-root must point to a workbench checkout");
         for (name, path) in [
             ("DBA_NATIVE_SOURCE_ROOT", source.clone()),
@@ -149,7 +148,7 @@ fn main() {
     unsafe {
         windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(identity.as_ptr());
     }
-    let mut builder = tauri::Builder::default().register_uri_scheme_protocol("dba",|context,request| {
+    let builder = tauri::Builder::default().register_uri_scheme_protocol("dba",|context,request| {
         if request.uri().query()==Some("idle=1") {
             return tauri::http::Response::builder().header("Content-Type","text/html").body(b"<!doctype html><title>DBA Workbench</title>".to_vec()).unwrap();
         }
@@ -161,17 +160,14 @@ fn main() {
             None=>tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
         }
     });
-    if env::var_os("DBA_TAURI_PORT").is_none() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if !args.iter().any(|arg| arg == "--on-logon") {
-                open_workbench(app);
-            }
-        }));
-    }
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+        if !args.iter().any(|arg| arg == "--on-logon") {
+            open_workbench(app);
+        }
+    }));
     builder
         .setup(|app| {
             let data_dir = env::var_os("DBA_TAURI_DATA_DIR")
-                .or_else(|| env::var_os("DBA_TAURI_DEV_DATA_DIR"))
                 .or_else(|| env::var_os("DBA_DATA_DIR"))
                 .or_else(|| env::var_os("LOCALAPPDATA").map(|root|PathBuf::from(root).join("DBA Workbench/data").into_os_string()))
                 .map(PathBuf::from)
@@ -179,39 +175,12 @@ fn main() {
                 .ok_or_else(|| io::Error::other("请从工作台启动入口指定数据目录"))?;
             let db_path = data_dir.join("workspace.db");
             migrations::migrate(&db_path)?;
-            let source_port = env::var("DBA_TAURI_PORT")
-                .ok()
-                .map(|port| port.parse::<u16>())
-                .transpose()?;
-            let native=source_port.is_none()&&env::var_os("DBA_TAURI_DEV_DESKTOP_TOKEN").is_none();
-            let (mut url, token) = if native {
-                (Url::parse("http://dba.localhost/")?,native_runtime::create_session(&db_path).map_err(|error|io::Error::other(format!("{error:?}")))?)
-            } else if let Some(port) = source_port {
-                (
-                    Url::parse(&format!("http://127.0.0.1:{port}/"))?,
-                    env::var("DBA_TAURI_DESKTOP_TOKEN")?,
-                )
-            } else {
-                let url = app
-                    .config()
-                    .build
-                    .dev_url
-                    .clone()
-                    .ok_or_else(|| io::Error::other("缺少迁移预览地址"))?;
-                (url, env::var("DBA_TAURI_DEV_DESKTOP_TOKEN")?)
-            };
-            app.manage(desktop_db::Workspace {
-                path: db_path.clone(),
-                origin: url.clone(),
-                native_session:native.then_some(token.clone()),
-            });
-            if native {
-                let mut state=native_runtime::RuntimeData::new(db_path.clone()).map_err(|error|io::Error::other(format!("{error:?}")))?;
-                state.settings.app=Some(app.handle().clone());
-                app.manage(native_runtime::NativeRuntime(std::sync::Arc::new(tauri::async_runtime::Mutex::new(state))));
-            }
+            let url = Url::parse("http://dba.localhost/")?;
             let origin = url.origin();
-            url.set_fragment(Some(&format!("desktop={token}")));
+            app.manage(desktop_db::Workspace::open(db_path.clone(), url)?);
+            let mut state = native_runtime::RuntimeData::new(db_path.clone())?;
+            state.settings.app=Some(app.handle().clone());
+            app.manage(native_runtime::NativeRuntime(std::sync::Arc::new(tauri::async_runtime::Mutex::new(state))));
 
             let open = MenuItem::with_id(app, "open", "打开工作台", true, None::<&str>)?;
             let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
@@ -241,16 +210,15 @@ fn main() {
             tray.build(app)?;
 
             let mut config = app.config().app.windows[0].clone();
-            let native_options=if native {app.state::<native_runtime::NativeRuntime>().0.blocking_lock().settings.load().unwrap_or_default()}else{native_settings::Options::default()};
-            config.url = if native{WebviewUrl::CustomProtocol(Url::parse(if native_options.browser_enabled{"dba://localhost/?idle=1"}else{"dba://localhost/"})?)}else{WebviewUrl::External(url)};
+            let native_options = app.state::<native_runtime::NativeRuntime>().0.blocking_lock().settings.load().unwrap_or_default();
+            config.url = WebviewUrl::CustomProtocol(Url::parse(if native_options.browser_enabled{"dba://localhost/?idle=1"}else{"dba://localhost/"})?);
             config.visible = false;
-            let show_when_ready = if native{!native_options.silent_start||env::args().any(|arg|arg=="--show-window")}else{env::var("DBA_TAURI_SILENT").as_deref() != Ok("1")};
+            let show_when_ready = !native_options.silent_start || env::args().any(|arg|arg=="--show-window");
             let profile = env::var_os("DBA_TAURI_WEBVIEW")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| data_dir.join("webview"));
-            let settings = env::var_os("DBA_TAURI_DESKTOP_SETTINGS").map(PathBuf::from).or_else(||native.then(||data_dir.join("desktop-settings.json")));
-            let mut window_builder = WebviewWindowBuilder::from_config(app, &config)?;
-            if native {window_builder=window_builder.initialization_script("window.__DBA_NATIVE__=true;");}
+            let settings = env::var_os("DBA_TAURI_DESKTOP_SETTINGS").map(PathBuf::from).unwrap_or_else(||data_dir.join("desktop-settings.json"));
+            let window_builder = WebviewWindowBuilder::from_config(app, &config)?;
             let window = window_builder
                 .data_directory(profile)
                 .on_navigation(move |url| url.origin() == origin)
@@ -260,11 +228,8 @@ fn main() {
                 })
                 .build()?;
             window_visibility::prepare(&window, show_when_ready&&!native_options.browser_enabled)?;
-            if let Some(port) = source_port {
-                window_visibility::register(&window, port)?;
-            }
             if !native_options.browser_enabled{window_visibility::watch_startup(window.clone());}
-            if native&&native_options.browser_enabled {
+            if native_options.browser_enabled {
                 let app=app.handle().clone();
                 std::thread::spawn(move||{
                     let result={let runtime=app.state::<native_runtime::NativeRuntime>();let mut state=runtime.0.blocking_lock();let native_runtime::RuntimeData{settings,files,..}=&mut *state;
@@ -272,7 +237,7 @@ fn main() {
                     if let Err(error)=result{{let runtime=app.state::<native_runtime::NativeRuntime>();let mut state=runtime.0.blocking_lock();state.settings.last_error=Some(error.to_string());state.settings.active_browser=false;}show_native(&app);}
                 });
             }
-            if native {
+            {
                 let runtime=app.state::<native_runtime::NativeRuntime>().0.clone();let path=db_path.clone();
                 notifications::start(app.handle().clone(), db_path.clone());
                 std::thread::spawn(move||loop{
@@ -285,7 +250,7 @@ fn main() {
             window.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    if !close_to_tray(settings.as_deref()) {
+                    if !close_to_tray(&settings) {
                         workbench.app_handle().exit(0);
                         return;
                     }
@@ -337,10 +302,10 @@ fn main() {
         ])
         .run({
             let mut context=tauri::generate_context!();
-            let root=env::var_os("DBA_TAURI_DATA_DIR").or_else(||env::var_os("DBA_TAURI_DEV_DATA_DIR")).or_else(||env::var_os("DBA_DATA_DIR")).map(PathBuf::from)
+            let root=env::var_os("DBA_TAURI_DATA_DIR").or_else(||env::var_os("DBA_DATA_DIR")).map(PathBuf::from)
                 .or_else(||env::var_os("LOCALAPPDATA").map(|root|PathBuf::from(root).join("DBA Workbench/data")));
             if let Some(root)=root{let root=fs::canonicalize(&root).unwrap_or(root);let identity=root.to_string_lossy().trim_start_matches("\\\\?\\").trim_end_matches(['\\','/']).to_lowercase();context.config_mut().identifier=format!("com.dba-workbench.desktop.{}",&native_crypto::digest(identity)[..16]);}
             context
         })
-        .expect("failed to start the DBA Workbench migration preview");
+        .expect("failed to start the DBA Workbench");
 }

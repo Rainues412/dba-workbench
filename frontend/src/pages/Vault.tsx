@@ -13,7 +13,6 @@ import {
   LockKeyhole,
   Pencil,
   Plus,
-  RefreshCw,
   Search,
   ShieldCheck,
   Star,
@@ -64,7 +63,6 @@ const NAME_COLLATOR = new Intl.Collator(["zh-CN", "en"], { numeric: true, sensit
 
 type ProfileResponse = { initialized: boolean; profile: VaultProfile | null; questions_set?: boolean };
 type Decrypted = { cipher: VaultCipherItem; secret: VaultSecret };
-type CaptchaChallenge = { challenge_id: string; image: string; expires_in: number };
 
 function revokeDesktopVaultAccess(blockAutoUnlock = true) {
   void api(`/api/vault/unlock?block_auto_unlock=${blockAutoUnlock}`, { method: "DELETE", keepalive: true }).catch(
@@ -84,7 +82,7 @@ async function loadAllItems(signal?: AbortSignal): Promise<VaultCipherItem[]> {
 
 export function Vault() {
   const confirmation = useConfirmation();
-  const { session, reauthenticate, refreshError } = useAuth();
+  const { session, refreshError } = useAuth();
   const client = useQueryClient();
   const [dek, setDek] = useState<Uint8Array<ArrayBuffer> | null>(null);
   const [desktopUnlockUntil, setDesktopUnlockUntil] = useState<string>();
@@ -126,13 +124,9 @@ export function Vault() {
     queryFn: ({ signal }) => loadAllItems(signal),
     enabled: Boolean(dek),
   });
-  const desktopVault = Boolean(session?.vault_password_only);
   const preferredIdleMinutes = usePreference("idleMinutes");
-  const idleMinutes = desktopVault ? Number(preferredIdleMinutes) : 15;
-  const { reauthenticated, expired, remainingSeconds, isCurrent } = useReauthStatus(
-    desktopVault ? desktopUnlockUntil : session?.reauthenticated_until,
-  );
-  const reauthMinutes = session?.reauth_minutes ?? 30;
+  const idleMinutes = Number(preferredIdleMinutes);
+  const { reauthenticated, expired, isCurrent } = useReauthStatus(desktopUnlockUntil);
   const legacyLocal = readLegacyLocal();
   const categoryGroups = useMemo(() => {
     const counts = new Map<string, number>();
@@ -217,22 +211,21 @@ export function Vault() {
     if (!reauthenticated) setRevealed(new Set());
   }, [reauthenticated]);
   useEffect(() => {
-    if (expired && desktopVault && dekRef.current) lock("解锁已过期，请重新输入保险箱主密码");
-    else if (expired) setNotice((current) => (current.startsWith("敏感操作已授权") ? "" : current));
-  }, [expired, desktopVault]);
+    if (expired && dekRef.current) lock("解锁已过期，请重新输入保险箱主密码");
+  }, [expired]);
   useEffect(() => {
     const onLocked = () => {
       if (dekRef.current) lock("保险箱已锁定，请重新输入主密码");
     };
     window.addEventListener(VAULT_LOCKED_EVENT, onLocked);
     return () => window.removeEventListener(VAULT_LOCKED_EVENT, onLocked);
-  }, [desktopVault]);
+  }, []);
   useEffect(() => {
     if (!dek || !idleMinutes) return;
     return startVaultAutoLock(() => lock("保险箱已因闲置自动锁定"), idleMinutes * 60_000);
   }, [dek, idleMinutes]);
   useEffect(() => {
-    if (!desktopVault || !dek) return;
+    if (!dek) return;
     let active = true;
     const renew = () =>
       void desktopVaultApi
@@ -246,9 +239,9 @@ export function Vault() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [desktopVault, dek]);
+  }, [dek]);
   useEffect(() => {
-    if (!desktopVault || !profile.data?.initialized) return;
+    if (!profile.data?.initialized) return;
     const request = new AbortController();
     void desktopVaultApi
       .autoStatus(request.signal)
@@ -282,7 +275,7 @@ export function Vault() {
         }
       });
     return () => request.abort();
-  }, [desktopVault, profile.data?.initialized]);
+  }, [profile.data?.initialized]);
 
   useEffect(() => {
     if (!dek || !items.data) return;
@@ -315,21 +308,6 @@ export function Vault() {
       </VaultPage>
     );
 
-  async function verifySensitiveOperation(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    const password = String(form.get("login_password") ?? "");
-    try {
-      await reauthenticate(password);
-      formElement.reset();
-      setNotice(`敏感操作已授权 ${reauthMinutes} 分钟`);
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "登录密码验证失败");
-    }
-  }
-
   function acceptGrant(grant: VaultGrant) {
     hasDesktopGrant.current = true;
     setDesktopUnlockUntil(grant.expires_at);
@@ -341,16 +319,8 @@ export function Vault() {
     const userId = session!.user!.id;
     const key = await unlockVault(password, userId, envelope, async (wrappingKey) => {
       const options = { method: "POST", body: jsonBody({ wrapping_key: wrappingKey }), signal };
-      if (desktopVault) {
-        const grant = await api<VaultGrant>("/api/vault/unlock", options);
-        if (!signal.aborted) acceptGrant(grant);
-      } else {
-        try {
-          await api("/api/vault/backup-settings/prepare", options);
-        } catch {
-          if (!signal.aborted) setError("备份密钥准备失败，请检查目录权限后重新解锁。");
-        }
-      }
+      const grant = await api<VaultGrant>("/api/vault/unlock", options);
+      if (!signal.aborted) acceptGrant(grant);
       void client.invalidateQueries({ queryKey: ["vault", "backup-settings"] });
     });
     if (signal.aborted) {
@@ -364,10 +334,6 @@ export function Vault() {
     event.preventDefault();
     setError("");
     const formElement = event.currentTarget;
-    if (!desktopVault && !isCurrent()) {
-      setError("请先重新完成敏感操作验证");
-      return;
-    }
     const form = new FormData(formElement);
     const first = String(form.get("master_password") ?? "");
     if (
@@ -377,7 +343,7 @@ export function Vault() {
       setError(`主密码至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位，且两次输入必须一致`);
       return;
     }
-    const questions = desktopVault ? readRecoveryQuestions(form) : undefined;
+    const questions = readRecoveryQuestions(form);
     if (unlockRequest.current) return;
     const request = new AbortController();
     unlockRequest.current = request;
@@ -405,7 +371,7 @@ export function Vault() {
     } catch (reason) {
       if (!request.signal.aborted) {
         setError(reason instanceof Error ? reason.message : "保险箱创建失败");
-        if (desktopVault) void profile.refetch();
+        void profile.refetch();
       }
     } finally {
       unlockRequest.current = null;
@@ -433,10 +399,6 @@ export function Vault() {
     event.preventDefault();
     setError("");
     const formElement = event.currentTarget;
-    if (!desktopVault && !isCurrent()) {
-      setError("查看保险箱前请先重新完成敏感操作验证");
-      return;
-    }
     const password = String(new FormData(formElement).get("master_password") ?? "");
     if (unlockRequest.current) return;
     const request = new AbortController();
@@ -456,7 +418,7 @@ export function Vault() {
   }
 
   async function saveSecret(secret: VaultSecret, current?: Decrypted) {
-    if (!dek || !isCurrent()) throw new Error("请先解锁并重新完成敏感操作验证");
+    if (!dek || !isCurrent()) throw new Error("请先解锁保险箱");
     const envelope = await encryptSecret(dek, session!.user!.id, secret, current?.cipher.item_key);
     if (current) {
       try {
@@ -500,7 +462,7 @@ export function Vault() {
     const key = dekRef.current;
     const authorized = () => key && dekRef.current === key && isCurrent();
     if (!authorized()) {
-      setError("删除前请解锁并重新完成敏感操作验证");
+      setError("删除前请解锁并重新解锁保险箱");
       return;
     }
     if (
@@ -551,7 +513,7 @@ export function Vault() {
     const itemKey = entry.cipher.item_key;
     // Hiding remains available even after the sensitive-operation grant expires.
     if (!revealed.has(itemKey) && !isCurrent()) {
-      setError("查看前请重新完成敏感操作验证");
+      setError("查看前请重新解锁保险箱");
       return;
     }
     setRevealed((current) => {
@@ -566,7 +528,7 @@ export function Vault() {
     const itemKey = entry.cipher.item_key;
     if (favoritingRef.current.has(itemKey)) return;
     if (!isCurrent()) {
-      setError("收藏前请重新完成敏感操作验证");
+      setError("收藏前请重新解锁保险箱");
       return;
     }
     favoritingRef.current.add(itemKey);
@@ -589,7 +551,7 @@ export function Vault() {
 
   async function copyPassword(entry: Decrypted) {
     if (!isCurrent()) {
-      setError("复制前请重新完成敏感操作验证");
+      setError("复制前请重新解锁保险箱");
       return;
     }
     await navigator.clipboard.writeText(entry.secret.password);
@@ -605,7 +567,7 @@ export function Vault() {
 
   async function migrateLegacy() {
     if (!dek || !isCurrent()) {
-      setError("迁移前请解锁并重新完成敏感操作验证");
+      setError("迁移前请解锁并重新解锁保险箱");
       return;
     }
     setError("");
@@ -711,53 +673,9 @@ export function Vault() {
           </button>
         </div>
       )}
-      {!desktopVault && (
-        <>
-          <section className="panel reauth-panel">
-            <span className="reauth-icon">
-              <ShieldCheck size={23} />
-            </span>
-            <div>
-              <h2>敏感操作验证</h2>
-            </div>
-            <form onSubmit={verifySensitiveOperation}>
-              <input
-                name="login_password"
-                type="password"
-                minLength={9}
-                maxLength={256}
-                aria-label="敏感操作验证密码"
-                autoComplete="current-password"
-                placeholder="登录密码"
-                required
-              />
-              <button className="button">{`验证 ${reauthMinutes} 分钟`}</button>
-            </form>
-            <div className="reauth-state">
-              <span className={`badge ${reauthenticated ? "success" : "danger"}`}>
-                <span>{reauthenticated ? "已验证" : expired ? "已过期" : "未验证"}</span>
-              </span>
-              {reauthenticated && (
-                <span className="reauth-countdown" aria-label="验证剩余时间">
-                  剩余{" "}
-                  {Math.floor(remainingSeconds / 60)
-                    .toString()
-                    .padStart(2, "0")}
-                  :{(remainingSeconds % 60).toString().padStart(2, "0")}
-                </span>
-              )}
-            </div>
-          </section>
-          {expired && (
-            <div className="alert error" role="status">
-              敏感操作验证已过期，请重新输入登录密码验证。
-            </div>
-          )}
-        </>
-      )}
       {refreshError && (
         <div className="alert error" role="status">
-          {desktopVault ? "本机会话" : "登录"}状态暂未同步，恢复连接后会自动重试。
+          本机会话状态暂未同步，恢复连接后会自动重试。
         </div>
       )}
       {profile.error && (
@@ -765,84 +683,16 @@ export function Vault() {
           保险箱状态暂未同步，恢复连接后会自动重试。
         </div>
       )}
-      {desktopVault && !dek ? (
+      {!dek ? (
         <DesktopVaultGate
           initialized={profile.data!.initialized}
           busy={unlocking}
           onSubmit={profile.data!.initialized ? unlock : initialize}
           onForgot={() => setRecoveringPassword(true)}
         />
-      ) : !profile.data!.initialized ? (
-        <section className="panel vault-gate">
-          <span className="vault-gate-icon">
-            <ShieldCheck size={30} />
-          </span>
-          <h2>创建新保险箱</h2>
-          <p className="muted">保险箱主密码用于解锁保险箱，请单独设置。</p>
-          <form className="stack compact" onSubmit={initialize}>
-            <label>
-              保险箱主密码
-              <input
-                name="master_password"
-                type="password"
-                minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH}
-                autoComplete="new-password"
-                required
-              />
-            </label>
-            <label>
-              确认主密码
-              <input
-                name="confirm_master"
-                type="password"
-                minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH}
-                autoComplete="new-password"
-                required
-              />
-            </label>
-            <button className="button primary" disabled={unlocking || !reauthenticated}>
-              <ShieldCheck size={17} />
-              创建保险箱
-            </button>
-          </form>
-        </section>
-      ) : !dek ? (
-        <section className="panel vault-gate">
-          <span className="vault-gate-icon">
-            <LockKeyhole size={30} />
-          </span>
-          <h2>保险箱已锁定</h2>
-          <form className="stack compact vault-unlock-form" onSubmit={unlock}>
-            <label>
-              保险箱主密码
-              <input
-                name="master_password"
-                type="password"
-                minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH}
-                autoComplete="current-password"
-                required
-                autoFocus
-              />
-            </label>
-            <button type="button" className="vault-forgot-link" onClick={() => setRecoveringPassword(true)}>
-              忘记密码
-            </button>
-            <button className="button primary" disabled={unlocking || !reauthenticated}>
-              <LockKeyhole size={17} />
-              解锁
-            </button>
-          </form>
-          <p className="vault-lock-hint">
-            <ShieldCheck size={14} aria-hidden="true" />
-            <span>
-              <span className="vault-lock-hint-part">刷新页面后需重新解锁；</span>
-              <span className="vault-lock-hint-part">连续 15 分钟无操作将自动锁定。</span>
-            </span>
-          </p>
-        </section>
       ) : (
         <>
-          {desktopVault && !profile.data!.questions_set && (
+          {!profile.data!.questions_set && (
             <section className="panel recovery-callout">
               <span className="callout-icon">
                 <ShieldCheck size={22} />
@@ -905,7 +755,7 @@ export function Vault() {
                 />
                 <button
                   className="button primary"
-                  onClick={() => (isCurrent() ? setEditing("new") : setError("新增前请重新完成敏感操作验证"))}
+                  onClick={() => (isCurrent() ? setEditing("new") : setError("新增前请重新解锁保险箱"))}
                 >
                   <Plus size={17} />
                   新增条目
@@ -1101,7 +951,7 @@ export function Vault() {
                         <button
                           className="button small"
                           disabled={deleting}
-                          onClick={() => (isCurrent() ? setEditing(entry) : setError("编辑前请重新完成敏感操作验证"))}
+                          onClick={() => (isCurrent() ? setEditing(entry) : setError("编辑前请重新解锁保险箱"))}
                         >
                           <Pencil size={14} />
                           编辑
@@ -1140,7 +990,6 @@ export function Vault() {
         <SecretEditor
           authorized={reauthenticated}
           isCurrent={isCurrent}
-          desktopVault={desktopVault}
           categories={categoryGroups.map(([category]) => category).filter(Boolean)}
           current={editing === "new" ? undefined : editing}
           onClose={() => setEditing(null)}
@@ -1149,11 +998,7 @@ export function Vault() {
       )}
       {recoveringPassword &&
         !dek &&
-        (desktopVault ? (
-          <DesktopVaultRecovery onClose={() => setRecoveringPassword(false)} onChanged={passwordRecovered} />
-        ) : (
-          <ForgotMasterPasswordEditor onClose={() => setRecoveringPassword(false)} onChanged={passwordRecovered} />
-        ))}
+        <DesktopVaultRecovery onClose={() => setRecoveringPassword(false)} onChanged={passwordRecovered} />}
     </VaultPage>
   );
 
@@ -1425,25 +1270,10 @@ function DesktopVaultRecovery({ onClose, onChanged }: { onClose: () => void; onC
           <li>
             <strong>运行恢复命令</strong>
             <br />
-            {recoveryExecutable ? (
-              <>
-                打开 PowerShell，执行以下命令，无需填写用户名。
-                <pre className="vault-recovery-command">
-                  <code>{`& ${quote(recoveryExecutable)} --recover-vault --data-dir ${quote(recoveryDirectory || "workspace.db 所在文件夹的完整路径")} | Out-Host`}</code>
-                </pre>
-              </>
-            ) : (
-              <>
-                在项目的 <code>server</code> 文件夹打开
-                PowerShell，依次执行以下命令。请将数据库文件夹路径替换为实际值，无需填写用户名。
-                <pre className="vault-recovery-command">
-                  <code>$env:DBA_DATA_DIR = 'workspace.db 所在文件夹的完整路径'</code>
-                </pre>
-                <pre className="vault-recovery-command">
-                  <code>..\.runtime\.venv\Scripts\python.exe -m backend.admin recover-vault</code>
-                </pre>
-              </>
-            )}
+            打开 PowerShell，执行以下命令。{(!recoveryExecutable || !recoveryDirectory) && "请将示例路径替换为实际路径。"}无需填写用户名。
+            <pre className="vault-recovery-command">
+              <code>{`& ${quote(recoveryExecutable || "工作台 EXE 的完整路径")} --recover-vault --data-dir ${quote(recoveryDirectory || "workspace.db 所在文件夹的完整路径")} | Out-Host`}</code>
+            </pre>
           </li>
           <li>
             <strong>设置新主密码</strong>
@@ -1476,152 +1306,11 @@ function ResetMasterPasswordButton({ phase, disabled }: { phase?: TaskStatusPhas
   );
 }
 
-function ForgotMasterPasswordEditor({ onClose, onChanged }: { onClose: () => void; onChanged: () => Promise<void> }) {
-  const verificationPasswordLabel = "登录密码";
-  const [captcha, setCaptcha] = useState<CaptchaChallenge | null>(null);
-  const [error, setError] = useState("");
-  const [resetPhase, setResetPhase] = useState<TaskStatusPhase>();
-  const reducedMotion = useTaskStatusReducedMotion();
-  async function refreshCaptcha() {
-    try {
-      setCaptcha(await api<CaptchaChallenge>("/api/vault/captcha"));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "验证码加载失败");
-    }
-  }
-  useEffect(() => {
-    void refreshCaptcha();
-  }, []);
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (resetPhase) return;
-    const form = new FormData(event.currentTarget);
-    const next = String(form.get("new_master_password") ?? "");
-    if (
-      Array.from(next).length < MIN_VAULT_MASTER_PASSWORD_LENGTH ||
-      next !== String(form.get("confirm_master_password") ?? "")
-    ) {
-      setError(`新主密码至少 ${MIN_VAULT_MASTER_PASSWORD_LENGTH} 位，且两次输入必须一致`);
-      return;
-    }
-    if (!captcha) {
-      setError("请先获取验证码");
-      return;
-    }
-    setResetPhase("pending");
-    setError("");
-    try {
-      const request = api("/api/vault/profile/recover", {
-        method: "PUT",
-        body: jsonBody({
-          new_master_password: next,
-          login_password: String(form.get("login_password") ?? ""),
-          captcha_id: captcha.challenge_id,
-          captcha_code: String(form.get("captcha_code") ?? ""),
-        }),
-      });
-      await playTaskStatusFeedback(request, reducedMotion, () => setResetPhase("success"));
-      await onChanged();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "主密码重置失败");
-      await refreshCaptcha();
-    } finally {
-      setResetPhase(undefined);
-    }
-  }
-  return (
-    <AppDialog className="modal vault-password-modal" labelledBy="vault-password-title" onClose={() => { if (!resetPhase) onClose(); }} dismissOnBackdrop={false}>
-        <div className="modal-header">
-          <h2 id="vault-password-title">重置保险箱主密码</h2>
-          <button
-            type="button"
-            className="icon-button modal-close"
-            disabled={Boolean(resetPhase)}
-            onClick={onClose}
-            aria-label="关闭"
-          >
-            <X size={19} />
-          </button>
-        </div>
-        <p className="muted">验证{verificationPasswordLabel}和本机验证码后，才能重置保险箱主密码。</p>
-        <form className="form-grid" onSubmit={submit}>
-          <label className="full">
-            {verificationPasswordLabel}
-            <input
-              name="login_password"
-              type="password"
-              minLength={9}
-              autoComplete="current-password"
-              required
-              autoFocus
-            />
-          </label>
-          <label>
-            新保险箱主密码
-            <input
-              name="new_master_password"
-              type="password"
-              minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH}
-              autoComplete="new-password"
-              required
-            />
-          </label>
-          <label>
-            确认新主密码
-            <input
-              name="confirm_master_password"
-              type="password"
-              minLength={MIN_VAULT_MASTER_PASSWORD_LENGTH}
-              autoComplete="new-password"
-              required
-            />
-          </label>
-          <label className="full">
-            验证码
-            <div className="captcha-row">
-              {captcha ? (
-                <img src={captcha.image} alt="本机验证码" />
-              ) : (
-                <span className="captcha-placeholder">正在生成…</span>
-              )}
-              <input
-                name="captcha_code"
-                minLength={5}
-                maxLength={5}
-                autoComplete="off"
-                placeholder="输入 5 位验证码"
-                required
-              />
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => void refreshCaptcha()}
-                aria-label="刷新验证码"
-                title="刷新验证码"
-              >
-                <RefreshCw size={17} />
-              </button>
-            </div>
-          </label>
-          {error && (
-            <div className="alert error full" role="alert">
-              {error}
-            </div>
-          )}
-          <div className="modal-actions full">
-            <ResetMasterPasswordButton phase={resetPhase} disabled={!captcha} />
-          </div>
-        </form>
-    </AppDialog>
-  );
-}
-
 function SecretEditor({
   current,
   categories,
   authorized,
   isCurrent,
-  desktopVault,
   onClose,
   onSave,
 }: {
@@ -1629,7 +1318,6 @@ function SecretEditor({
   categories: string[];
   authorized: boolean;
   isCurrent: () => boolean;
-  desktopVault: boolean;
   onClose: () => void;
   onSave: (secret: VaultSecret, current?: Decrypted) => Promise<void>;
 }) {
@@ -1638,25 +1326,9 @@ function SecretEditor({
   const value = current?.secret ?? EMPTY_SECRET;
   const [showPassword, setShowPassword] = useState(false);
   const passwordId = useId();
-  const { reauthenticate } = useAuth();
-  const verificationPasswordLabel = "登录密码";
-  const [reauthPassword, setReauthPassword] = useState("");
   useEffect(() => {
     if (!authorized) setShowPassword(false);
-    else setReauthPassword("");
   }, [authorized]);
-  async function renewAuthorization() {
-    setBusy(true);
-    setError("");
-    try {
-      await reauthenticate(reauthPassword);
-      setReauthPassword("");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : `${verificationPasswordLabel}验证失败`);
-    } finally {
-      setBusy(false);
-    }
-  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -1757,38 +1429,6 @@ function SecretEditor({
               <span />
             </span>
           </label>
-          {!desktopVault && !authorized && (
-            <div className="vault-editor-reauth full">
-              <p className="alert error" role="alert">
-                敏感操作验证已过期，当前输入已保留。请重新验证后再保存。
-              </p>
-              <div className="vault-editor-reauth-controls">
-                <input
-                  type="password"
-                  name="vault_reauth_password"
-                  aria-label={`重新验证${verificationPasswordLabel}`}
-                  placeholder={verificationPasswordLabel}
-                  autoComplete="off"
-                  value={reauthPassword}
-                  onChange={(event) => setReauthPassword(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      if (!busy && reauthPassword) void renewAuthorization();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="button"
-                  disabled={busy || !reauthPassword}
-                  onClick={() => void renewAuthorization()}
-                >
-                  重新验证
-                </button>
-              </div>
-            </div>
-          )}
           {error && <div className="alert error full">{error}</div>}
           <div className="modal-actions full">
             <button type="button" className="button" onClick={onClose}>

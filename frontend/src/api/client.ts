@@ -8,7 +8,6 @@ type ApiErrorBody = {
 // 兼容旧版 HTTP 服务返回的英文错误。新版接口优先使用业务错误码。
 const errors = [
   ["VAULT_LOCKED", "Vault unlock required", "请先解锁密码保险箱。"],
-  ["REAUTH_REQUIRED", "Recent password verification required", "请重新验证登录密码。"],
   ["REVISION_CONFLICT", "Record was changed by another client", "记录已在其他窗口修改，请刷新后重试。"],
   ["VAULT_NOT_INITIALIZED", "Vault is not initialized", "请先创建密码保险箱。"],
   ["INVALID_CSRF", "Invalid CSRF token", "会话校验失败，请重新打开工作台。"],
@@ -38,7 +37,6 @@ function requestError(status: number, code: string, message: string, requestId?:
   const error = new ApiError(status, code, message, requestId);
   if (status === 403) {
     if (error.code === "VAULT_LOCKED") window.dispatchEvent(new Event(VAULT_LOCKED_EVENT));
-    if (error.code === "REAUTH_REQUIRED") window.dispatchEvent(new Event(REAUTH_REQUIRED_EVENT));
   }
   return error;
 }
@@ -54,7 +52,6 @@ const desktopReadCommands = new Map([
   ["/api/auth/status", "account_status"],
   ["/api/vault/profile", "vault_profile"],
 ]);
-export const REAUTH_REQUIRED_EVENT = "dba:reauth-required";
 export const VAULT_LOCKED_EVENT = "dba:vault-locked";
 export const VAULT_ACCESS_EVENT = "dba:vault-access-changed";
 
@@ -93,9 +90,7 @@ export async function api<T>(path: string, init: RequestInit & { revision?: numb
       const view = /^\/api\/scripts\/(\d+)\/view$/.exec(path);
       if (view) return invokeDesktop<T>("script_record_view", { id: Number(view[1]), csrfToken });
     }
-  }
 
-  if (desktop && (window as Window & { __DBA_NATIVE__?: boolean }).__DBA_NATIVE__) {
     const headers = new Headers(init.headers);
     let body: unknown;
     if (init.body !== undefined) {
@@ -118,7 +113,7 @@ export async function api<T>(path: string, init: RequestInit & { revision?: numb
 
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
-  if (!desktop && path.startsWith("/api/") && document.querySelector('meta[name="dba-browser"]')) {
+  if (path.startsWith("/api/") && document.querySelector('meta[name="dba-browser"]')) {
     const token = sessionStorage.getItem("dba-desktop-token");
     if (token) headers.set("X-DBA-Desktop-Token", token);
   }
@@ -151,12 +146,8 @@ export function jsonBody(value: unknown): string {
 
 export type Session = {
   authenticated: boolean;
-  setup_required: boolean;
   vault_password_only?: boolean;
-  manual_login_available?: boolean;
   csrf_token?: string;
-  reauthenticated_until?: string | null;
-  reauth_minutes?: number;
   user?: { id: number; username?: string; roles: string[] };
 };
 
@@ -216,26 +207,11 @@ async function sessionStatus(signal?: AbortSignal): Promise<Session> {
     window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
     window.sessionStorage.setItem("dba-desktop-token", token);
   }
-  const desktopToken = token || window.sessionStorage.getItem("dba-desktop-token");
-  let session = await api<Session>("/api/auth/status", { signal });
-  if (desktopToken && !session.authenticated) {
-    await api<void>("/api/auth/desktop", { method: "POST", headers: { "X-DBA-Desktop-Token": desktopToken }, signal });
-    session = await api<Session>("/api/auth/status", { signal });
-  }
-  return session;
+  return api<Session>("/api/auth/status", { signal });
 }
 
 export const authApi = {
   status: sessionStatus,
-  setup: (username: string, password: string) =>
-    api<Session>("/api/auth/setup", { method: "POST", body: jsonBody({ username, password }) }),
-  login: (username: string, password: string) =>
-    api<Session>("/api/auth/login", { method: "POST", body: jsonBody({ username, password }) }),
-  reauthenticate: (password: string) =>
-    api<{ reauthenticated_until: string }>("/api/auth/reauthenticate", {
-      method: "POST",
-      body: jsonBody({ password }),
-    }),
 };
 
 export const entityApi = {

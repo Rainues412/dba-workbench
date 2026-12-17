@@ -7,7 +7,6 @@ import { useAuth } from "../auth/AuthContext";
 import { openBackup, parseBackup, readBackupFile, readBackupIdentity, type VaultBackup } from "../vault/backup";
 import { encryptSecret, unlockVault, type VaultProfile, type VaultSecret } from "../vault/crypto";
 import type { VaultGrant } from "../vault/desktopVault";
-import { useReauthStatus } from "../vault/useReauthStatus";
 import { AppDialog } from "./AppDialog";
 import { DialogFocusBoundary } from "./DialogFocusBoundary";
 import { MIN_VAULT_MASTER_PASSWORD_LENGTH } from "../vault/masterPassword";
@@ -90,8 +89,7 @@ export function VaultBackupRestore({
   onOpenVault?: () => void;
   onSuccess?: (message: string) => void;
 }) {
-  const { session, reauthenticate } = useAuth();
-  const { isCurrent } = useReauthStatus(session?.reauthenticated_until);
+  const { session } = useAuth();
   const client = useQueryClient();
   const userId = session!.user!.id;
   const listKey = ["vault", "backups", userId];
@@ -135,7 +133,6 @@ export function VaultBackupRestore({
   const policy = useQuery({ queryKey: policyKey, queryFn: () => api<BackupPolicy>(policyPath), staleTime: 0 });
   const profile = useQuery({ queryKey: profileKey, queryFn: () => api<ProfileStatus>("/api/vault/profile") });
   const initialized = Boolean(profile.data?.profile);
-  const userNeedsReauth = !desktop && !isCurrent();
   const reducedMotion = useTaskStatusReducedMotion();
 
   useEffect(() => {
@@ -369,7 +366,6 @@ export function VaultBackupRestore({
     setDialogError("");
     setSubmitPhase("pending");
     const verify = async () => {
-      if (userNeedsReauth) await reauthenticate(String(form.get("login_password") ?? ""));
       let wrappingKey = "";
       const dek = await unlockCurrent(String(form.get("master") ?? ""), current, (key) => {
         wrappingKey = key;
@@ -412,7 +408,6 @@ export function VaultBackupRestore({
     const prepareSnapshot = async (): Promise<Prepared> => {
       const current = profile.data?.profile;
       if (!current) throw new Error("请先前往保险箱设置主密码。");
-      if (operation.kind !== "file" && userNeedsReauth) await reauthenticate(read("login_password"));
       let document = operation.kind === "file" ? selected?.document : undefined;
       let password = read("backup_password");
       if (operation.kind === "file") {
@@ -855,18 +850,6 @@ export function VaultBackupRestore({
               </>
             ) : importing && importStep === 1 ? (
               <form className="stack" onSubmit={verifyImport}>
-                {userNeedsReauth && (
-                  <label>
-                    登录密码
-                    <input
-                      name="login_password"
-                      type="password"
-                      autoComplete="current-password"
-                      required
-                      disabled={busy}
-                    />
-                  </label>
-                )}
                 <label>
                   当前密码库主密码
                   <input
@@ -943,18 +926,6 @@ export function VaultBackupRestore({
               </>
             ) : (
               <form className="stack" onSubmit={prepare}>
-                {!importing && userNeedsReauth && (
-                  <label>
-                    登录密码
-                    <input
-                      name="login_password"
-                      type="password"
-                      autoComplete="current-password"
-                      required
-                      disabled={busy}
-                    />
-                  </label>
-                )}
                 {importing && (
                   <>
                     <div className="vault-import-file-field">

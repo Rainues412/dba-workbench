@@ -24,29 +24,13 @@ const tauriApi: DesktopWindowApi = {
   destroy: () => getCurrentWindow().close(),
 };
 
-function getApi() {
-  if (isTauri()) return tauriApi;
-  const api = (window as Window & { pywebview?: { api: Partial<DesktopWindowApi> } }).pywebview?.api;
-  return api?.minimize && api.window_is_maximized && api.toggle_window_size && api.start_window_drag && api.destroy ? api as DesktopWindowApi : null;
-}
-
 export function useDesktopWindow() {
-  const [api, setApi] = useState(getApi);
+  const api = isTauri() ? tauriApi : null;
   const [maximized, setMaximized] = useState(true);
 
   useEffect(() => {
-    const ready = () => {
-      const current = getApi();
-      setApi(current);
-      if (current) void current.window_is_maximized().then(setMaximized);
-    };
-    window.addEventListener("pywebviewready", ready);
-    ready();
-    return () => window.removeEventListener("pywebviewready", ready);
-  }, []);
-
-  useEffect(() => {
     if (!api) return;
+    void api.window_is_maximized().then(setMaximized);
     let timer: number;
     const scheduleSync = () => {
       window.clearTimeout(timer);

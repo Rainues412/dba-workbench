@@ -223,9 +223,6 @@ pub async fn native_request(
     csrf_token: String,
     vault_token: String,
 ) -> Result<Value> {
-    if workspace.native_session.is_none() {
-        return Err(CommandError::new(404, "本机服务未启动。"));
-    }
     if path.len() > 8192 || !path.starts_with("/api/") {
         return Err(crypto::error("本机请求路径无效。"));
     }

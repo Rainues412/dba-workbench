@@ -62,10 +62,6 @@ pub fn watch_startup(window: WebviewWindow) {
     });
 }
 
-pub fn register(window: &WebviewWindow, port: u16) -> io::Result<()> {
-    set(window, &format!("DBAWorkbench.DesktopWindow.{port}"))
-}
-
 pub fn request_show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         if has(&window, PENDING) {
