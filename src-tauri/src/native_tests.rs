@@ -604,7 +604,7 @@ fn device_key_and_file_identity_are_bound_to_their_source() {
 }
 
 #[test]
-fn native_real_viewer_converts_office_without_python_when_requested() {
+fn native_real_viewer_converts_and_invalidates_office_cache() {
     if std::env::var_os("DBA_FILE_VIEWER_HOME").is_none() {
         return;
     }
@@ -647,27 +647,86 @@ fn native_real_viewer_converts_office_without_python_when_requested() {
         html.contains("iframe"),
         "Office preview did not produce a document view"
     );
-    fn has_conversion(path: &std::path::Path) -> bool {
-        fs::read_dir(path)
-            .unwrap()
-            .filter_map(|entry| entry.ok())
-            .any(|entry| {
-                let path = entry.path();
-                if path.is_dir() {
-                    has_conversion(&path)
-                } else {
-                    fs::read(path).is_ok_and(|bytes| {
-                        bytes.starts_with(b"%PDF-")
-                            || String::from_utf8_lossy(&bytes).contains("Native viewer acceptance")
-                    })
-                }
-            })
-    }
-    assert!(
-        has_conversion(&f.state.root.join("file-viewer/cache")),
-        "LibreOffice did not retain the sample text in a rendered document"
-    );
+    assert!(html.contains("Native viewer acceptance"));
+    assert!(html.contains("sandbox=\"allow-scripts\""));
+    let cache = f.state.root.join("file-viewer/cache");
+    let cached = fs::read_dir(&cache)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(cached.extension().unwrap(), "html");
+    let modified = fs::metadata(&cached).unwrap().modified().unwrap();
+    assert!(client.get(url).send().unwrap().status().is_success());
+    assert_eq!(fs::metadata(&cached).unwrap().modified().unwrap(), modified);
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+
+    let original = fs::read_to_string(&sample).unwrap();
+    let changed = original.replace("Native viewer acceptance", "Updated workbook");
+    fs::write(&sample, &changed).unwrap();
+    let html = client.get(url).send().unwrap().text().unwrap();
+    assert!(html.contains("Updated workbook"));
+    assert!(!html.contains("Native viewer acceptance"));
+    assert_eq!(fs::read_to_string(&sample).unwrap(), changed);
+    fs::remove_file(&sample).unwrap();
+    assert_eq!(client.get(url).send().unwrap().status(), 403);
     f.keep = false;
+}
+#[test]
+fn native_preview_routes_limit_access_to_the_granted_file() {
+    let mut f = Fixture::new();
+    let source = f.home.join("allowed");
+    fs::create_dir(&source).unwrap();
+    let sample = source.join("原文件 #1.pdf");
+    fs::write(&sample, b"%PDF-sample").unwrap();
+    fs::write(source.join("other.pdf"), b"unrelated").unwrap();
+    fs::write(
+        f.state.files.capability_path(),
+        serde_json::to_vec(&json!({"allowed_roots":[source],"allowed_actions":["open"]})).unwrap(),
+    )
+    .unwrap();
+    let conn = Connection::open(&f.state.db).unwrap();
+    conn.execute(
+        "INSERT INTO articles(title,file_path) VALUES('PDF',?1)",
+        [sample.to_string_lossy()],
+    )
+    .unwrap();
+    let id = conn.last_insert_rowid();
+    let api = format!("/api/articles/{id}/visual-preview");
+    let preview = f.call("GET", &api, Value::Null, "").unwrap();
+    assert_eq!(preview["viewer"], "local");
+    let url = tauri::Url::parse(preview["viewer_url"].as_str().unwrap()).unwrap();
+    let token = url.path_segments().unwrap().nth(1).unwrap();
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
+    let denied = url.join("/viewer/invalid/open").unwrap();
+    assert_eq!(client.get(denied).send().unwrap().status(), 403);
+    let invalid = url.join("pdfjs/%2e%2e%5cother.pdf").unwrap();
+    assert_eq!(client.get(invalid).send().unwrap().status(), 404);
+    let file = url
+        .join(&format!("/preview-file/{token}/other.pdf"))
+        .unwrap();
+    let response = client
+        .get(file)
+        .header("Range", "bytes=0-3")
+        .send()
+        .unwrap();
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.bytes().unwrap().as_ref(), b"%PDF");
+    let unsafe_file = source.join("setup.exe");
+    fs::write(&unsafe_file, b"test").unwrap();
+    conn.execute(
+        "UPDATE articles SET file_path=?1 WHERE id=?2",
+        rusqlite::params![unsafe_file.to_string_lossy(), id],
+    )
+    .unwrap();
+    assert_eq!(
+        f.call("GET", &api, Value::Null, "").unwrap_err().status,
+        415
+    );
 }
 #[test]
 fn native_scan_indexes_sources_and_previews_without_persisting_contents() {

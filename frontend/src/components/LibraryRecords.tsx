@@ -24,6 +24,23 @@ const MarkdownFilePreview = lazy(() =>
   import("./MarkdownFilePreview").then((module) => ({ default: module.MarkdownFilePreview })),
 );
 
+function DocumentFrame({ filename, url }: { filename: string; url: string }) {
+  const [loading, setLoading] = useState(true);
+  return (
+    <>
+      {loading && <ContentSkeleton label="正在准备原文件预览" className="library-frame-loading" />}
+      <iframe
+        className="library-visual-frame"
+        title={`原文件预览：${filename}`}
+        src={url}
+        onLoad={() => setLoading(false)}
+        sandbox="allow-downloads allow-forms allow-popups allow-same-origin allow-scripts"
+        referrerPolicy="no-referrer"
+      />
+    </>
+  );
+}
+
 function recordTitle(config: CrudConfig, row: Entity) {
   return String(row[config.titleField] || "未命名记录");
 }
@@ -337,7 +354,7 @@ export function LibraryPreview({
   const visual = useQuery({
     queryKey: [config.key, "visual-preview", id, linkedPath],
     queryFn: ({ signal }) =>
-      api<{ filename: string; viewer: string; viewer_version?: string; viewer_url: string; asset_url?: string }>(
+      api<{ filename: string; viewer: string; viewer_url: string; asset_url?: string }>(
         `${config.path}${id}/visual-preview`,
         { signal },
       ),
@@ -557,12 +574,10 @@ export function LibraryPreview({
                         />
                       </Suspense>
                     ) : visual.data ? (
-                      <iframe
-                        className="library-visual-frame"
-                        title={`原文件预览：${visual.data.filename}`}
-                        src={visual.data.viewer_url}
-                        sandbox="allow-downloads allow-forms allow-popups allow-same-origin allow-scripts"
-                        referrerPolicy="no-referrer"
+                      <DocumentFrame
+                        key={visual.data.viewer_url}
+                        filename={visual.data.filename}
+                        url={visual.data.viewer_url}
                       />
                     ) : null}
                   </section>

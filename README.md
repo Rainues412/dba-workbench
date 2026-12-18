@@ -133,7 +133,7 @@ $data = Join-Path $env:LOCALAPPDATA 'DBA Workbench\data'
 | `frontend/` | React 前端、Vitest 和 Playwright 测试 |
 | `src-tauri/` | Rust 桌面程序、浏览器服务和 SQLite 迁移 |
 | `packaging/windows/` | Windows 构建与打包脚本 |
-| `vendor/kkFileView/` | 文件预览引擎子模块 |
+| `vendor/kkFileView/` | 预览静态资源和 LibreOffice Portable 的固定版本来源 |
 | `docs/screenshots/` | 界面截图 |
 | `.github/workflows/` | Windows 发布流程 |
 
@@ -170,7 +170,17 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml
 cargo test --release --locked --manifest-path src-tauri/Cargo.toml browser::contract_tests::playwright -- --exact --ignored --nocapture
 ```
 
-[打包脚本](packaging/windows/build-installer.ps1)使用 Inno Setup 生成安装包，内置文件预览引擎。源码版预览 Office 和 PDF 时，先将 `DBA_FILE_VIEWER_HOME` 指向[已构建的查看器目录](packaging/windows/build-file-viewer.ps1)，再启动工作台。
+[打包脚本](packaging/windows/build-installer.ps1)使用 Inno Setup 生成安装包，随程序提供阅读器和 LibreOffice Portable。Rust 在本机按格式调度预览，无需启动 Java 服务。PDF 和 XLSX 分别使用 PDF.js 和 Luckysheet。Word 文档优先使用已安装的 Microsoft Word，未安装时由 LibreOffice 转换。PPT 转为 PDF，XLS 转为带工作表导航的 HTML。
+
+源码版首次使用时，从仓库根目录准备预览资源。已准备好资源时只需在启动或测试前设置环境变量。旧版仅带 JAR 的目录需要重新生成，请使用新的空路径。
+
+```powershell
+git submodule update --init --recursive
+$env:DBA_FILE_VIEWER_HOME = Join-Path $PWD '.runtime\local-viewer'
+.\packaging\windows\build-file-viewer.ps1 -SourceDirectory .\vendor\kkFileView -Destination $env:DBA_FILE_VIEWER_HOME
+```
+
+设置后运行上述 Rust 和 Playwright 测试会一并验证实际转换和嵌入阅读。安装版自动查找 EXE 旁的 `file-viewer` 目录。关闭浏览器访问后，桌面窗口仍可使用本机预览。
 
 </details>
 

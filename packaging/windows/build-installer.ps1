@@ -28,6 +28,17 @@ try{
     & npm run build
     if($LASTEXITCODE -ne 0){throw '前端构建失败。'}
 }finally{Pop-Location}
+if(Test-Path -LiteralPath $distDir){
+    $resolved=(Resolve-Path -LiteralPath $distDir).Path
+    if(-not $resolved.StartsWith($buildRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '发行暂存目录超出构建范围。'}
+    Remove-Item -LiteralPath $resolved -Recurse
+}
+New-Item -ItemType Directory -Path $distDir -Force | Out-Null
+$viewerDestination=Join-Path $distDir 'file-viewer'
+& (Join-Path $PSScriptRoot 'build-file-viewer.ps1') -SourceDirectory (Join-Path $repoRoot 'vendor\kkFileView') -Destination $viewerDestination -ViewerDirectory $ViewerDirectory
+if((Test-Path "$viewerDestination\runtime") -or (Test-Path "$viewerDestination\kkFileView.jar")){throw '预览目录中存在旧版 Java 服务。'}
+$previousViewer=$env:DBA_FILE_VIEWER_HOME
+$env:DBA_FILE_VIEWER_HOME=$viewerDestination
 Push-Location $repoRoot
 try{
     if (-not $SkipTests){
@@ -38,25 +49,8 @@ try{
     }
     & cargo build --release --locked --manifest-path src-tauri/Cargo.toml
     if($LASTEXITCODE -ne 0){throw '原生桌面编译失败。'}
-}finally{Pop-Location}
-if(Test-Path -LiteralPath $distDir){
-    $resolved=(Resolve-Path -LiteralPath $distDir).Path
-    if(-not $resolved.StartsWith($buildRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '发行暂存目录超出构建范围。'}
-    Remove-Item -LiteralPath $resolved -Recurse
-}
-New-Item -ItemType Directory -Path $distDir -Force | Out-Null
+}finally{Pop-Location;$env:DBA_FILE_VIEWER_HOME=$previousViewer}
 Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release\dba-workbench-tauri.exe') -Destination (Join-Path $distDir 'DBA工作台.exe')
-$viewerDestination=Join-Path $distDir 'file-viewer'
-if($ViewerDirectory){
-    $viewerSource=(Resolve-Path -LiteralPath $ViewerDirectory).Path
-    if(-not(Test-Path -LiteralPath (Join-Path $viewerSource 'kkFileView.jar')) -or -not(Test-Path -LiteralPath (Join-Path $viewerSource 'THIRD-PARTY-NOTICES.txt'))){throw '指定的预览引擎目录不完整。'}
-    Copy-Item -LiteralPath $viewerSource -Destination $viewerDestination -Recurse
-    $javac=Get-ChildItem -LiteralPath (Join-Path $toolsRoot 'file-viewer-toolchains') -Filter javac.exe -File -Recurse | Select-Object -First 1
-    if(-not $javac){throw '缺少预览引擎隔离补丁所需的 JDK，请先构建文件预览引擎。'}
-    & (Join-Path $PSScriptRoot 'trim-viewer-platforms.ps1') -Jar (Join-Path $viewerDestination 'kkFileView.jar') -Javac $javac.FullName -WorkDir (Join-Path $buildRoot 'viewer-patch')
-}else{
-    & (Join-Path $PSScriptRoot 'build-file-viewer.ps1') -SourceDirectory (Join-Path $repoRoot 'vendor\kkFileView') -Destination $viewerDestination -CacheDirectory $toolsRoot
-}
 $unexpected=Get-ChildItem -LiteralPath $distDir -File | Where-Object {$_.Name -ne 'DBA工作台.exe'}
 if($unexpected){throw '主安装包中出现未预期的运行文件。'}
 $bootstrap=Join-Path $toolsRoot 'MicrosoftEdgeWebview2Setup.exe'

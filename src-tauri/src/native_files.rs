@@ -1,3 +1,4 @@
+mod preview;
 use crate::{
     desktop_db::{query_rows, CommandError, Result},
     native_backups as backups, native_crypto as crypto,
@@ -20,15 +21,11 @@ use std::{
     time::{Duration, Instant},
 };
 pub struct Files {
-    pub root: PathBuf,
     capability_file: PathBuf,
-    grants: Arc<Mutex<HashMap<String, (PathBuf, Instant)>>>,
+    grants: Grants,
     origin: String,
     browser_origin: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
-    pub viewer: Option<windows::Process>,
-    viewer_origin: Option<String>,
-    viewer_key: String,
 }
 fn plain(path: &Path) -> String {
     path.to_string_lossy()
@@ -52,22 +49,27 @@ impl Files {
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(io_error)?;
         let address = listener.local_addr().map_err(io_error)?;
         let server = tiny_http::Server::from_listener(listener, None).map_err(io_error)?;
-        let grants: Arc<Mutex<HashMap<String, (PathBuf, Instant)>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let grants: Grants = Arc::new(Mutex::new(HashMap::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let browser_origin = Arc::new(Mutex::new(None::<String>));
-        let allowed_origin = browser_origin.clone();
-        let serving = grants.clone();
-        let stopping = stop.clone();
-        std::thread::spawn(move || {
-            while !stopping.load(Ordering::Relaxed) {
-                if let Ok(Some(request)) = server.recv_timeout(Duration::from_millis(200)) {
-                    let origin = allowed_origin.lock().ok().and_then(|v| v.clone());
-                    let response = serve_file(&request, &serving, origin.as_deref());
-                    let _ = request.respond(response);
+        let engine = Arc::new(preview::Engine::new(root));
+        let server = Arc::new(server);
+        // Conversion runs on the loopback worker, outside the application lock and DB transaction.
+        for _ in 0..4 {
+            let (server, engine) = (server.clone(), engine.clone());
+            let allowed_origin = browser_origin.clone();
+            let serving = grants.clone();
+            let stopping = stop.clone();
+            std::thread::spawn(move || {
+                while !stopping.load(Ordering::Relaxed) {
+                    if let Ok(Some(request)) = server.recv_timeout(Duration::from_millis(200)) {
+                        let origin = allowed_origin.lock().ok().and_then(|v| v.clone());
+                        let response = serve_file(&request, &serving, origin.as_deref(), &engine);
+                        let _ = request.respond(response);
+                    }
                 }
-            }
-        });
+            });
+        }
         let capability_file = std::env::var_os("DBA_LOCAL_CAPABILITIES_FILE")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
@@ -76,15 +78,11 @@ impl Files {
                     .join("local-capabilities.json")
             });
         Ok(Self {
-            root: root.into(),
             capability_file,
             grants,
             origin: format!("http://{address}"),
             browser_origin,
             stop,
-            viewer: None,
-            viewer_origin: None,
-            viewer_key: crypto::encoded(&crypto::random(32)),
         })
     }
     fn capabilities(&self) -> Result<Value> {
@@ -179,141 +177,6 @@ impl Files {
         fs::rename(temporary, &self.capability_file).map_err(io_error)?;
         Ok(path)
     }
-    fn grant(&self, path: PathBuf) -> Result<String> {
-        let token = crypto::encoded(&crypto::random(32));
-        let mut grants = self.grants.lock().map_err(io_error)?;
-        grants.retain(|_, (_, deadline)| *deadline > Instant::now());
-        grants.insert(
-            token.clone(),
-            (path, Instant::now() + Duration::from_secs(1800)),
-        );
-        Ok(token)
-    }
-    fn start_viewer(&mut self) -> Result<()> {
-        if self
-            .viewer
-            .as_mut()
-            .is_some_and(|process| process.child.try_wait().ok().flatten().is_none())
-        {
-            return Ok(());
-        }
-        let executable = std::env::current_exe().map_err(io_error)?;
-        let mut roots = Vec::new();
-        if let Some(root) = std::env::var_os("DBA_FILE_VIEWER_HOME") {
-            roots.push(PathBuf::from(root));
-        }
-        roots.extend([
-            executable.parent().unwrap().join("file-viewer"),
-            self.root.join("file-viewer"),
-        ]);
-        let root = roots
-            .into_iter()
-            .find(|path| path.join("kkFileView.jar").is_file())
-            .ok_or_else(|| {
-                CommandError::new(503, "内置文件预览组件不可用，请检查安装是否完整。")
-            })?;
-        if !root.join(".dba-isolated-office-v1").is_file() {
-            return Err(CommandError::new(
-                503,
-                "文件预览引擎需要更新，请使用新版安装包或重新构建预览引擎。",
-            ));
-        }
-        let reservation = TcpListener::bind(("127.0.0.1", 0)).map_err(io_error)?;
-        let port = reservation.local_addr().map_err(io_error)?.port();
-        let origin = format!("http://127.0.0.1:{port}");
-        let office_reservations = [
-            TcpListener::bind(("127.0.0.1", 0)).map_err(io_error)?,
-            TcpListener::bind(("127.0.0.1", 0)).map_err(io_error)?,
-        ];
-        let office_ports = format!(
-            "{},{}",
-            office_reservations[0]
-                .local_addr()
-                .map_err(io_error)?
-                .port(),
-            office_reservations[1]
-                .local_addr()
-                .map_err(io_error)?
-                .port()
-        );
-        let data = self.root.join("file-viewer");
-        let cache = data.join("cache");
-        let temporary = data.join("temp");
-        let bin = data.join("instance/bin");
-        let config = data.join("instance/config");
-        for dir in [&cache, &temporary, &bin, &config] {
-            backups::safe_dir(dir)?;
-            fs::create_dir_all(dir).map_err(io_error)?;
-        }
-        fs::copy(
-            root.join("config/application.properties"),
-            config.join("application.properties"),
-        )
-        .map_err(io_error)?;
-        let office = root.join("LibreOfficePortable/App/libreoffice");
-        let log_dir = self.root.join("logs");
-        fs::create_dir_all(&log_dir).map_err(io_error)?;
-        let log = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log_dir.join("file-viewer.log"))
-            .map_err(io_error)?;
-        let mut command = Command::new(root.join("runtime/bin/java.exe"));
-        command
-            .args([
-                "-Dfile.encoding=UTF-8",
-                &format!("-Djava.io.tmpdir={}", temporary.display()),
-                "-jar",
-            ])
-            .arg(root.join("kkFileView.jar"))
-            .arg(format!("--office.plugin.server.ports={office_ports}"))
-            .args([
-                "--server.address=127.0.0.1",
-                &format!("--server.port={port}"),
-                &format!("--base.url={origin}"),
-                &format!(
-                    "--spring.freemarker.template-loader-path=file:{}/templates/,classpath:/web/",
-                    root.to_string_lossy().replace('\\', "/")
-                ),
-                "--trust.host=127.0.0.1",
-                "--not.trust.host=",
-                "--local.preview.dir=default",
-                &format!("--file.dir={}", cache.to_string_lossy().replace('\\', "/")),
-                &format!("--office.home={}", office.display()),
-                "--office.preview.type=pdf",
-                "--file.upload.disable=true",
-                "--delete.password=false",
-                "--kk.scriptjs=false",
-                "--kk.ignore.ssl=false",
-                "--kk.enable.redirect=false",
-                "--management.endpoints.web.exposure.include=health",
-                "--management.endpoint.health.show-details=never",
-                "--logging.level.cn.keking.web.controller.OnlinePreviewController=WARN",
-            ])
-            .env("KKFILEVIEW_BIN_FOLDER", &bin)
-            .env("TEMP", &temporary)
-            .env("TMP", &temporary)
-            .env("KK_SERVER_PORT", port.to_string())
-            .env("KK_BASE_URL", &origin)
-            .env("KK_OFFICE_HOME", &office)
-            .env("KK_OFFICE_PREVIEW_TYPE", "pdf")
-            .env("KK_PDF_SIDEBAR_OPEN", "false")
-            .env("KK_FILE_DIR", cache.to_string_lossy().replace('\\', "/"))
-            .env("KK_LOCAL_PREVIEW_DIR", "default")
-            .env("KK_TRUST_HOST", "127.0.0.1")
-            .env("KK_MEDIA_CONVERT_DISABLE", "true")
-            .env("KK_DELETE_PASSWORD", "false")
-            .env("KK_KEY", &self.viewer_key)
-            .current_dir(&root)
-            .stdin(Stdio::null())
-            .stdout(log.try_clone().map_err(io_error)?)
-            .stderr(log);
-        drop(reservation);
-        drop(office_reservations);
-        self.viewer = Some(windows::Process::spawn(&mut command)?);
-        self.viewer_origin = Some(origin);
-        Ok(())
-    }
     pub fn set_browser_origin(&mut self, origin: Option<String>) {
         *self.browser_origin.lock().unwrap() = origin;
     }
@@ -321,79 +184,39 @@ impl Files {
     pub fn capability_path(&self) -> &Path {
         &self.capability_file
     }
-    fn visual(&mut self, path: PathBuf) -> Result<Value> {
+    fn visual(&self, path: PathBuf) -> Result<Value> {
         self.require("open")?;
         let ext = extension(&path);
-        let mut source = path.clone();
-        let mut converter = "kkFileView";
-        if !["md", "markdown"].contains(&ext.as_str()) {
-            self.start_viewer()?;
-            if ["doc", "docx", "docm", "dot", "dotx", "dotm", "rtf"].contains(&ext.as_str())
-                && word_available()
-            {
-                source = convert_word(&self.root, &path)?;
-                converter = "Microsoft Word";
-            }
-        }
-        let token = self.grant(source.clone())?;
-        let file_url = format!(
-            "{}/preview-file/{token}/{}",
-            self.origin,
-            source.file_name().unwrap().to_string_lossy()
-        );
-        let mut source_url = tauri::Url::parse(&file_url).map_err(io_error)?;
-        // set_path percent-encodes spaces and non-ASCII filenames consistently.
-        source_url.set_path(&format!(
-            "/preview-file/{token}/{}",
-            source.file_name().unwrap().to_string_lossy()
-        ));
-        if ["md", "markdown"].contains(&ext.as_str()) {
+        let filename = path.file_name().unwrap().to_string_lossy().into_owned();
+        if matches!(ext.as_str(), "md" | "markdown") {
+            let token = grant(&self.grants, path)?;
+            let mut url = tauri::Url::parse(&self.origin).map_err(io_error)?;
+            url.path_segments_mut()
+                .unwrap()
+                .extend(["preview-file", &token, &filename]);
             return Ok(
-                json!({"filename":path.file_name().unwrap().to_string_lossy(),"viewer":"markdown","viewer_url":source_url.as_str(),"asset_url":format!("{}/preview-file/assets/{token}",self.origin)}),
+                json!({"filename":filename,"viewer":"markdown","viewer_url":url.as_str(),
+                "asset_url":format!("{}/preview-file/assets/{token}", self.origin)}),
             );
         }
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(2))
-            .no_proxy()
-            .build()
-            .map_err(io_error)?;
-        let origin = self.viewer_origin.as_ref().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(45);
-        let mut ready = false;
-        while Instant::now() < deadline {
-            if client
-                .get(format!("{origin}/actuator/health"))
-                .send()
-                .is_ok_and(|r| r.status().is_success())
-            {
-                ready = true;
-                break;
-            }
-            if self
-                .viewer
-                .as_mut()
-                .unwrap()
-                .child
-                .try_wait()
-                .map_err(io_error)?
-                .is_some()
-            {
-                return Err(CommandError::new(503, "文件预览服务启动失败，请检查日志。"));
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        if !ready {
-            return Err(CommandError::new(503, "文件预览服务启动超时，请稍后重试。"));
-        }
-        let mut viewer = tauri::Url::parse(&format!("{origin}/onlinePreview")).map_err(io_error)?;
-        viewer
-            .query_pairs_mut()
-            .append_pair("url", &crypto::standard(source_url.as_str().as_bytes()))
-            .append_pair("key", &self.viewer_key);
+        let kind = preview::Kind::from_ext(&ext)?;
+        let token = grant(&self.grants, path)?;
         Ok(
-            json!({"filename":path.file_name().unwrap().to_string_lossy(),"viewer":"kkFileView","viewer_version":"5.0.3","converter":converter,"viewer_url":viewer.as_str()}),
+            json!({"filename":filename,"viewer":"local","converter":kind.converter(),
+            "viewer_url":format!("{}/viewer/{token}/open", self.origin)}),
         )
     }
+}
+type Grants = Arc<Mutex<HashMap<String, (PathBuf, Instant)>>>;
+fn grant(grants: &Grants, path: PathBuf) -> Result<String> {
+    let token = crypto::encoded(&crypto::random(32));
+    let mut grants = grants.lock().map_err(io_error)?;
+    grants.retain(|_, (_, deadline)| *deadline > Instant::now());
+    grants.insert(
+        token.clone(),
+        (path, Instant::now() + Duration::from_secs(1800)),
+    );
+    Ok(token)
 }
 impl Drop for Files {
     fn drop(&mut self) {
@@ -408,8 +231,9 @@ fn extension(path: &Path) -> String {
 }
 fn serve_file(
     request: &tiny_http::Request,
-    grants: &Arc<Mutex<HashMap<String, (PathBuf, Instant)>>>,
+    grants: &Grants,
     browser_origin: Option<&str>,
+    engine: &preview::Engine,
 ) -> tiny_http::Response<Box<dyn Read + Send>> {
     fn failure(code: u16) -> tiny_http::Response<Box<dyn Read + Send>> {
         tiny_http::Response::from_string("File unavailable")
@@ -426,7 +250,7 @@ fn serve_file(
         return failure(404);
     };
     let segments: Vec<_> = url.path().trim_start_matches('/').split('/').collect();
-    if segments.len() < 3 || segments[0] != "preview-file" {
+    if segments.len() < 3 || !matches!(segments[0], "preview-file" | "viewer") {
         return failure(404);
     }
     let asset = segments[1] == "assets";
@@ -445,6 +269,12 @@ fn serve_file(
         .is_none_or(|actual| plain(&actual) != plain(&path))
     {
         return failure(403);
+    }
+    if segments[0] == "viewer" {
+        if asset {
+            return failure(403);
+        }
+        return engine.respond(&path, &segments[2..], token, grants);
     }
     if asset {
         if !["md", "markdown"].contains(&extension(&path).as_str()) {
@@ -527,12 +357,18 @@ fn serve_file(
         "gif" => "image/gif",
         "svg" => "image/svg+xml",
         "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
         _ => "application/octet-stream",
     };
     let mut headers = Vec::new();
     for (name, value) in [
         ("Content-Type", mime),
         ("Cache-Control", "no-store"),
+        (
+            "Content-Security-Policy",
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+        ),
         (
             "Access-Control-Allow-Origin",
             browser_origin
@@ -783,8 +619,7 @@ fn existing_paths(conn: &Connection) -> Result<HashSet<String>> {
     Ok(paths)
 }
 fn rules() -> Value {
-    serde_json::from_str(include_str!("../resources/scan_rules.json"))
-        .expect("valid scan rules")
+    serde_json::from_str(include_str!("../resources/scan_rules.json")).expect("valid scan rules")
 }
 fn classify(path: &Path, rules: &Value) -> &'static str {
     let ext = format!(".{}", extension(path));

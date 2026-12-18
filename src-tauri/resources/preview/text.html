@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<!-- Layout adapted from kkFileView 5.0.3 code.ftl and txt.ftl (Apache-2.0). -->
+<meta charset="utf-8">
+<title>@name@</title>
+<style>* {margin:0;padding:0} html,body {height:100%;width:100%}</style>
+<link rel="stylesheet" href="bootstrap/css/bootstrap.min.css">
+<link rel="stylesheet" href="highlight/default.min.css">
+<link rel="stylesheet" href="highlight/highlight.css">
+<script src="highlight/highlight.min.js"></script>
+<style>
+  #htmlPreviewFrame, #htmlSource {width:100%;min-height:65vh;border:0;background:white}
+  #htmlSource {overflow:auto;white-space:pre-wrap;word-break:break-word}
+</style>
+<div class="container"><div class="panel panel-default">
+  <div class="panel-heading"><h4 class="panel-title">
+    <strong id="run" style="color:red" hidden><input class="GLOkBtn" type="button" value="在沙箱中运行html"></strong>
+    <a id="name">@name@</a>
+  </h4></div>
+  <div id="divPagenation" class="black"></div>
+  <div id="divContent" class="divContent"></div>
+</div></div>
+<script>
+const text = new TextDecoder().decode(Uint8Array.from(atob('@content@'), c => c.charCodeAt(0))).replace(/\r\n?/g, '\n');
+const mode = '@mode@';
+const content = document.querySelector('#divContent');
+const nav = document.querySelector('#divPagenation');
+function block(tag, value) {
+  const element = document.createElement(tag);
+  element.textContent = value;
+  return element;
+}
+function showHtml() {
+  const frame = document.createElement('iframe');
+  frame.id = 'htmlPreviewFrame';
+  frame.title = 'HTML sandbox preview';
+  frame.sandbox = '';
+  frame.referrerPolicy = 'no-referrer';
+  frame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'">' + text;
+  content.replaceChildren(frame);
+}
+const size = 20000;
+const pages = Math.ceil(text.length / size);
+function showPage(page) {
+  const current = text.slice((page-1)*size, page*size);
+  if (mode === 'code') {
+    const pre = block('pre','');
+    const code = block('code',current);
+    pre.append(code);
+    content.replaceChildren(pre);
+    hljs.highlightAll('');
+  } else {
+    content.textContent = pages > 1 ? current : text.replace(/(?:\r\n?|\n){2,}/g,'\n').split('\n').map((line,i) => i+'.'+line).join('\n');
+  }
+  if (pages <= 1) return;
+  const prev = block('button','上一页'), next = block('button','下一页');
+  prev.disabled = page === 1;
+  next.disabled = page === pages;
+  prev.onclick = () => showPage(page-1);
+  next.onclick = () => showPage(page+1);
+  const input = block('input','');
+  input.type = 'number';
+  input.value = page;
+  input.style.width = '70px';
+  const jump = block('button','跳转');
+  jump.onclick = () => showPage(Math.min(pages,Math.max(1,parseInt(input.value)||1)));
+  nav.replaceChildren(prev,next,input,jump,' 共 '+pages+' 页');
+}
+if (mode === 'html') {
+  nav.remove();
+  content.removeAttribute('id');
+  content.className = 'panel-body';
+  const run = document.querySelector('#run');
+  run.hidden = false;
+  run.onclick = showHtml;
+  document.querySelector('#name').onclick = () => {
+    const source = block('pre',text);
+    source.id = 'htmlSource';
+    content.replaceChildren(source);
+  };
+  showHtml();
+} else showPage(1);
+</script>
+</html>

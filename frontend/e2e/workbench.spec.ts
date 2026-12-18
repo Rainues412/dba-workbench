@@ -206,6 +206,44 @@ test("Markdown preview switches records, renders tables and preserves favorite f
   await expect(button(page, "预览：维护说明")).toBeVisible();
 });
 
+test("linked documents render inside the workbench without executing file scripts", async ({ page }) => {
+  test.skip(!process.env.DBA_FILE_VIEWER_HOME, "requires the portable preview resources");
+  const root = process.env.WORKBENCH_E2E_DOCUMENTS!;
+  const html = join(root, "报告 #1.html");
+  const sql = join(root, "审计.sql");
+  const pdf = join(root, "双页.pdf");
+  const document = await page.context().newPage();
+  await document.setContent("<p>First page</p><p style='break-before:page'>Second page</p>");
+  await document.pdf({ path: pdf });
+  await document.close();
+  writeFileSync(html, "<h1>巡检结果</h1><script>document.body.textContent='unexpected'</script>");
+  writeFileSync(sql, "SELECT '<img src=x>' AS 结果;");
+  for (const [title, file] of [["独立报告", html], ["审计查询", sql], ["双页报告", pdf]]) {
+    await create(page, "articles", { title, wb_db: "MySQL", file_path: file });
+  }
+  await nav(page, "知识库").click();
+  await button(page, "预览：独立报告").click();
+  const frame = page.frameLocator(".library-visual-frame");
+  await expect(frame.frameLocator("#htmlPreviewFrame").getByRole("heading")).toHaveText("巡检结果");
+  await frame.getByText("报告 #1.html", { exact: true }).click();
+  await expect(frame.locator("#htmlSource")).toContainText("<script>");
+  await button(page, "预览：审计查询").click();
+  await expect(frame.locator("pre code")).toHaveText("SELECT '<img src=x>' AS 结果;");
+  await expect(frame.locator("img")).toHaveCount(0);
+  await button(page, "预览：双页报告").click();
+  const reader = frame.frameLocator('iframe[title="PDF"]');
+  await expect(reader.locator(".page canvas").first()).toBeVisible();
+  await expect(reader.locator(".page")).toHaveCount(2);
+  // PDF.js hides the arrow buttons when the workbench pane is narrow.
+  await reader.locator("#pageNumber").fill("2");
+  await reader.locator("#pageNumber").press("Enter");
+  await expect(reader.locator("#pageNumber")).toHaveValue("2");
+  await expect(reader.locator(".page").nth(1)).toBeInViewport();
+  await reader.locator("#viewFindButton").click();
+  await reader.locator("#findInput").fill("Second");
+  await expect(reader.locator(".textLayer .highlight").first()).toHaveText("Second");
+});
+
 test("pagination, detail retry and optimistic updates keep the record identity", async ({ page }) => {
   for (let i = 0; i < 21; i++)
     await create(page, "resources", { name: "资源-" + String(i).padStart(2, "0"), kind: "安装包", wb_db: "Oracle" });

@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8" />
+    <title>@name@</title>
+    <link rel='stylesheet' href='xlsx/plugins/css/pluginsCss.css' />
+    <link rel='stylesheet' href='xlsx/plugins/plugins.css' />
+    <link rel='stylesheet' href='xlsx/css/luckysheet.css' />
+    <link rel='stylesheet' href='xlsx/assets/iconfont/iconfont.css' />
+    <script src="xlsx/plugins/js/plugin.js"></script>
+    <script src="xlsx/luckysheet.umd.js"></script>
+</head>
+<!-- Adapted from kkFileView 5.0.3 officeweb.ftl (Apache-2.0) for local files. -->
+<style>
+    * {
+        margin: 0;
+        padding: 0;
+    }
+
+    html, body {
+        height: 100%;
+        width: 100%;
+        overflow: hidden;
+    }
+
+    #loading-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(255, 255, 255, 0.95);
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        flex-direction: column;
+        z-index: 9999;
+        transition: opacity 0.3s ease;
+    }
+
+    #loading-progress {
+        width: 300px;
+        height: 20px;
+        background: #f0f0f0;
+        border-radius: 10px;
+        margin-top: 20px;
+        overflow: hidden;
+    }
+
+    #loading-bar {
+        width: 0%;
+        height: 100%;
+        background: linear-gradient(90deg, #4CAF50, #8BC34A);
+        transition: width 0.3s ease;
+        border-radius: 10px;
+    }
+
+    .spinner {
+        width: 50px;
+        height: 50px;
+        border: 5px solid #f3f3f3;
+        border-top: 5px solid #4CAF50;
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+
+    .loading-text {
+        margin-top: 20px;
+        font-size: 16px;
+        color: #666;
+    }
+
+    .error-message {
+        display: none;
+        background: #ffebee;
+        border: 1px solid #ffcdd2;
+        border-radius: 4px;
+        padding: 20px;
+        margin: 20px;
+        text-align: center;
+    }
+
+</style>
+<body>
+<!-- 添加加载遮罩层 -->
+<div id="loading-overlay">
+    <div class="spinner"></div>
+    <div class="loading-text">正在加载Excel文件...</div>
+    <div id="loading-progress">
+        <div id="loading-bar"></div>
+    </div>
+</div>
+
+<!-- 错误提示 -->
+<div id="error-message" class="error-message">
+    <h3>加载失败</h3>
+    <p id="error-detail"></p>
+    <button onclick="location.reload()" style="margin-top: 10px; padding: 8px 16px;">重试</button>
+</div>
+
+<div id="lucky-mask-demo" style="position: absolute;z-index: 1000000;left: 0px;top: 0px;bottom: 0px;right: 0px; background: rgba(255, 255, 255, 0.8); text-align: center;font-size: 40px;align-items:center;justify-content: center;display: none;">加载中</div>
+
+<p style="text-align:center;">
+<div id="button-area" style="display: none;">
+    <label><button onclick="location.href='sheet'">跳转HTML预览</button></label>
+    <button id="confirm-button" onclick="print()">打印</button>
+</div>
+<div id="luckysheet" style="margin:0px;padding:0px;position:absolute;width:100%;left: 0px;top: 20px;bottom: 0px;outline: none;"></div>
+
+<script src="xlsx/luckyexcel.umd.js"></script>
+<script>
+const url = new URL('@url@', location.href).href;
+const name = document.title;
+const overlay = document.getElementById('loading-overlay');
+function showError(message) {
+  overlay.style.display = 'none';
+  document.getElementById('error-message').style.display = 'block';
+  document.getElementById('error-detail').textContent = String(message);
+}
+function render(book) {
+  if (!book?.sheets?.length) return showError('无法读取工作表，请检查文档。');
+  try {
+    luckysheet.destroy();
+    luckysheet.create({
+      container:'luckysheet', lang:'zh', allowCopy:true, showtoolbar:false,
+      showtoolbarConfig:{image:true,print:true,exportXlsx:true},
+      showinfobar:true, showsheetbar:true, showstatisticBar:true,
+      sheetBottomConfig:true, allowEdit:false, enableAddRow:false, enableAddCol:false,
+      showRowBar:true, showColumnBar:false, sheetFormulaBar:false,
+      enableAddBackTop:true, forceCalculation:false, data:book.sheets,
+      title:book.info.name, userInfo:book.info.name.creator,
+      hook:{workbookCreateAfter() {
+        overlay.style.display='none';
+        document.getElementById('button-area').style.display='block';
+      }}
+    });
+  } catch(error) { showError(error.message); }
+}
+function fallback() {
+  try { LuckyExcel.transformExcelToLuckyByUrl(url,name,render,showError); }
+  catch(error) { showError(error.message); }
+}
+try {
+  const worker = new Worker('xlsx/luckyexcel-worker.js');
+  worker.onmessage = ({data}) => {
+    worker.terminate();
+    if (data.type === 'success') render(data.exportJson);
+    else fallback();
+  };
+  worker.onerror = () => { worker.terminate(); fallback(); };
+  worker.postMessage({url,name});
+} catch { fallback(); }
+</script>
+</body>
+</html>

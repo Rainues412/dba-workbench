@@ -258,7 +258,7 @@ describe("library classification and read-only preview", () => {
     const row = { id: 19, revision: 1, title: "路径与预览布局", file_path: "D:/docs/完整文档路径.pdf", summary: "来自 其他/完整文档路径.pdf", wb_db: "MySQL", category: "技术文档", updated_at: "2026-10-23T20:30:45" };
     vi.stubGlobal("fetch", vi.fn(async (path: string) => {
       if (path.endsWith("facets")) return Response.json({ total: 1, items: [] });
-      if (path.endsWith("visual-preview")) return Response.json({ filename: "完整文档路径.pdf", viewer_url: "http://127.0.0.1:8012/onlinePreview?url=signed" });
+      if (path.endsWith("visual-preview")) return Response.json({ filename: "完整文档路径.pdf", viewer_url: "http://127.0.0.1:8012/viewer/signed/open" });
       if (path === "/api/articles/19") return Response.json(row);
       return list([row]);
     }));
@@ -362,13 +362,13 @@ describe("library classification and read-only preview", () => {
     expect(within(screen.getByRole("dialog")).getByLabelText("摘要", { exact: true })).toHaveValue(row.summary);
   });
 
-  it.each([articlesConfig, scriptsConfig])("$key embeds kkFileView for the original linked file without flattening its layout", async (config) => {
+  it.each([articlesConfig, scriptsConfig])("$key embeds the local viewer for the original linked file without flattening its layout", async (config) => {
     const row = { id: 16, revision: 1, title: "原样预览", summary: config.key === "articles" ? "知识库摘要" : undefined, description: config.key === "scripts" ? "保留的脚本说明" : undefined, content: config.key === "articles" ? "不再展示的文章正文" : "", file_path: "D:/docs/layout.pdf" };
     const reads: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (path: string) => {
       reads.push(path);
       if (path.endsWith("facets")) return Response.json({ total: 1, items: [] });
-      if (path.endsWith("visual-preview")) return Response.json({ filename: "layout.pdf", viewer: "kkFileView", viewer_version: "5.0.3", viewer_url: "http://127.0.0.1:8012/onlinePreview?url=signed" });
+      if (path.endsWith("visual-preview")) return Response.json({ filename: "layout.pdf", viewer: "local", viewer_url: "http://127.0.0.1:8012/viewer/signed/open" });
       if (path === `${config.path}16`) return Response.json(row);
       return list([row]);
     }));
@@ -376,7 +376,7 @@ describe("library classification and read-only preview", () => {
     fireEvent.click(await screen.findByRole("button", { name: "预览：原样预览" }));
     const preview = screen.getByRole("complementary", { name: "记录预览" });
     const frame = await within(preview).findByTitle("原文件预览：layout.pdf");
-    expect(frame).toHaveAttribute("src", "http://127.0.0.1:8012/onlinePreview?url=signed");
+    expect(frame).toHaveAttribute("src", "http://127.0.0.1:8012/viewer/signed/open");
     expect(frame).toHaveAttribute("sandbox", expect.stringContaining("allow-scripts"));
     expect(within(preview).getByRole("region", { name: "原文件预览" })).toHaveAttribute("title", "layout.pdf");
     expect(within(preview).queryByRole("heading", { name: "原文件预览" })).not.toBeInTheDocument();
@@ -395,7 +395,7 @@ describe("library classification and read-only preview", () => {
     let missing = false;
     vi.stubGlobal("fetch", vi.fn(async (path: string) => {
       if (path.endsWith("facets")) return Response.json({ total: 1, items: [] });
-      if (path.endsWith("visual-preview")) return Response.json({ filename: "live.sql", viewer: "kkFileView", viewer_url: "/live.sql" });
+      if (path.endsWith("visual-preview")) return Response.json({ filename: "live.sql", viewer: "local", viewer_url: "/live.sql" });
       if (path.endsWith("file-preview")) return missing ? Response.json({ detail: "文件不存在" }, { status: 404 }) : Response.json({ filename: "live.sql", content: current, truncated: false });
       if (path === "/api/scripts/21") return Response.json(row);
       return list([row]);

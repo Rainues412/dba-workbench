@@ -1228,6 +1228,7 @@
   background: #ffce68;
 }
 .library-visual-preview {
+  position: relative;
   display: flex;
   flex: 1 0 260px;
   flex-direction: column;
@@ -1235,6 +1236,13 @@
   padding: 0;
   border-top: 0;
   container: file-preview / inline-size;
+}
+.library-frame-loading {
+  position: absolute;
+  inset: 0;
+}
+.library-frame-loading + .library-visual-frame {
+  visibility: hidden;
 }
 .library-visual-frame {
   flex: 1;
