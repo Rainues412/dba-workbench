@@ -407,7 +407,8 @@ code {
   object-fit: cover;
 }
 .sidebar-collapsed {
-  grid-template-columns: 72px minmax(0, 1fr);
+  --collapsed-width: 72px;
+  grid-template-columns: var(--collapsed-width) minmax(0, 1fr);
 }
 .sidebar-collapsed :is(.brand-copy, .nav-copy, .nav-section-label, .user-copy) {
   display: none;
@@ -421,6 +422,41 @@ code {
 }
 .sidebar-collapsed .nav-link:hover {
   transform: none;
+}
+.sidebar-collapsed .nav-icon {
+  transition: transform 0.16s ease-out;
+}
+.sidebar-collapsed .nav-link:is(:hover, :focus-visible) .nav-icon {
+  transform: scale(1.24);
+}
+.nav-hint {
+  position: fixed;
+  left: calc(var(--collapsed-width) + 12px);
+  translate: 0 -50%;
+  pointer-events: none;
+  padding: 5px 10px;
+  border: 1px solid rgb(255 255 255 / 55%);
+  border-radius: var(--radius-sm);
+  background: rgb(255 255 255 / 82%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px rgb(15 23 42 / 12%), 0 0 0 1px rgb(15 23 42 / 6%);
+  color: #172033;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  animation: nav-hint-in 0.15s ease-out;
+}
+.navigation-right .nav-hint {
+  left: auto;
+  right: calc(var(--collapsed-width) + 12px);
+  --hint-offset: 6px;
+}
+@keyframes nav-hint-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--hint-offset, -6px)) scale(0.95);
+  }
 }
 .sidebar-collapsed .user-card {
   display: flex;
@@ -4886,6 +4922,12 @@ input[type="checkbox"] {
   .sidebar-collapsed:not(.desktop-shell) :is(.brand-copy, .nav-copy) {
     display: block;
   }
+  .sidebar-collapsed:not(.desktop-shell) .nav-hint {
+    display: none;
+  }
+  .sidebar-collapsed:not(.desktop-shell) .nav-link .nav-icon {
+    transform: none;
+  }
   .app-shell:not(.desktop-shell) .sidebar nav {
     display: flex;
     padding-bottom: calc(var(--sidebar-gap) / 2);
@@ -5174,7 +5216,7 @@ input[type="checkbox"] {
   grid-template-columns: minmax(0, 1fr) var(--sidebar-width, 220px);
 }
 .navigation-right.sidebar-collapsed {
-  grid-template-columns: minmax(0, 1fr) 72px;
+  grid-template-columns: minmax(0, 1fr) var(--collapsed-width);
 }
 .navigation-right > .sidebar {
   grid-column: 2;

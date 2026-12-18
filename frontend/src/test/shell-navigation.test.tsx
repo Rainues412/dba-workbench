@@ -6,7 +6,10 @@ import { Shell } from "../components/Shell";
 vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({ session: { user: { username: "owner" } }, logout: vi.fn() }),
 }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem("dba-preference:sidebarCollapsed");
+});
 
 describe("sidebar navigation", () => {
   it("groups single-line links and labels collapsed controls", () => {
@@ -27,8 +30,25 @@ describe("sidebar navigation", () => {
     fireEvent.click(toggle);
 
     expect(screen.getByRole("button", { name: "展开侧栏" })).toHaveAttribute("title", "展开侧栏");
-    expect(within(navigation).getByRole("link", { name: "知识库" })).toHaveAttribute("title", "知识库");
     expect(screen.getByRole("link", { name: "返回工作台" })).toHaveAttribute("title", "返回工作台");
+  });
+
+  it("shows a single full label only for collapsed navigation", () => {
+    render(<MemoryRouter><Shell /></MemoryRouter>);
+    const articles = screen.getByRole("link", { name: "知识库" });
+    const vault = screen.getByRole("link", { name: "密码保险箱" });
+    fireEvent.pointerEnter(articles);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "收起侧栏" }));
+    expect(articles).not.toHaveAttribute("title");
+    fireEvent.pointerEnter(articles);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("知识库");
+    fireEvent.pointerLeave(articles);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.pointerEnter(vault);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("密码保险箱");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
   it("moves one shared active indicator to the selected link", () => {

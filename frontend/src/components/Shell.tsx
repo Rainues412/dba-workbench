@@ -47,6 +47,42 @@ const navigationGroups = [
 ];
 const navigation = navigationGroups.flatMap(({ items }) => items);
 
+function useNavigationHint(collapsed: boolean) {
+  const [hint, setHint] = useState<{ link: HTMLAnchorElement; label: string; top: number } | null>(null);
+  function show(link: HTMLAnchorElement, label: string) {
+    if (!collapsed) return;
+    const rect = link.getBoundingClientRect();
+    setHint({ link, label, top: rect.top + rect.height / 2 });
+  }
+  function hide() {
+    setHint(null);
+  }
+  function scroll(event: React.UIEvent<HTMLElement>) {
+    if (!hint) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const rect = hint.link.getBoundingClientRect();
+    const top = rect.top + rect.height / 2;
+    if (top < bounds.top || top > bounds.bottom) hide();
+    else if (top !== hint.top) setHint({ ...hint, top });
+  }
+  const visible = collapsed && !!hint;
+  useEffect(() => {
+    if (!visible) return;
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") hide();
+    }
+    window.addEventListener("keydown", escape);
+    window.addEventListener("resize", hide);
+    window.addEventListener("blur", hide);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("resize", hide);
+      window.removeEventListener("blur", hide);
+    };
+  }, [visible]);
+  return { hint, show, hide, scroll };
+}
+
 export function Shell() {
   const { session } = useAuth();
   const desktopWindow = useDesktopWindow();
@@ -63,6 +99,7 @@ export function Shell() {
   const position = usePreference("navigation");
   const horizontal = position === "top" || position === "bottom";
   const collapsed = usePreference("sidebarCollapsed") === "true" && !horizontal;
+  const nav = useNavigationHint(collapsed);
   const width = Math.min(360, Math.max(180, Number(usePreference("sidebarWidth")) || 220));
   const density = usePreference("density");
   const reduceMotion = usePreference("reduceMotion");
@@ -176,7 +213,7 @@ export function Shell() {
         </div>
 
         <SelectionMotion>
-          <motion.nav layoutScroll aria-label="主导航">
+          <motion.nav layoutScroll aria-label="主导航" onScroll={nav.scroll}>
             {navigationGroups.map(({ label: groupLabel, items }) => (
               <div className="nav-group" role="group" aria-label={groupLabel} key={groupLabel}>
                 <div className="nav-section-label" aria-hidden="true">
@@ -188,7 +225,15 @@ export function Shell() {
                     to={to}
                     end={to === "/"}
                     aria-label={label}
-                    title={collapsed ? label : undefined}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType !== "touch") nav.show(event.currentTarget, label);
+                    }}
+                    onPointerLeave={nav.hide}
+                    onFocus={(event) => {
+                      if (event.currentTarget.matches(":focus-visible")) nav.show(event.currentTarget, label);
+                    }}
+                    onBlur={nav.hide}
+                    onClick={nav.hide}
                     className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
                   >
                     {({ isActive }) => (
@@ -204,6 +249,11 @@ export function Shell() {
             ))}
           </motion.nav>
         </SelectionMotion>
+        {collapsed && nav.hint && (
+          <span key={nav.hint.label} className="nav-hint" role="tooltip" style={{ top: nav.hint.top }}>
+            {nav.hint.label}
+          </span>
+        )}
 
         <div className="sidebar-foot">
           <button
