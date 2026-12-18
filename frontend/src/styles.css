@@ -423,10 +423,18 @@ code {
 .sidebar-collapsed .nav-link:hover {
   transform: none;
 }
-.sidebar-collapsed .nav-icon {
+.sidebar-collapsed .sidebar-toggle {
+  border-radius: var(--radius);
+  transition: color 0.16s ease, background 0.16s ease;
+}
+.sidebar-collapsed .sidebar-toggle:hover {
+  border-color: transparent;
+}
+.sidebar-collapsed :is(.nav-icon, .sidebar-toggle svg) {
   transition: transform 0.16s ease-out;
 }
-.sidebar-collapsed .nav-link:is(:hover, :focus-visible) .nav-icon {
+.sidebar-collapsed .nav-link:is(:hover, :focus-visible) .nav-icon,
+.sidebar-collapsed .sidebar-toggle:is(:hover, :focus-visible) svg {
   transform: scale(1.24);
 }
 .nav-hint {

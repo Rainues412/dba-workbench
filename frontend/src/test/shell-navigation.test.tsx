@@ -29,7 +29,9 @@ describe("sidebar navigation", () => {
     expect(toggle).toHaveAttribute("title", "收起侧栏");
     fireEvent.click(toggle);
 
-    expect(screen.getByRole("button", { name: "展开侧栏" })).toHaveAttribute("title", "展开侧栏");
+    const expand = screen.getByRole("button", { name: "展开侧栏" });
+    expect(expand).not.toHaveAttribute("title");
+    expect(expand).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("link", { name: "返回工作台" })).toHaveAttribute("title", "返回工作台");
   });
 
@@ -48,6 +50,28 @@ describe("sidebar navigation", () => {
     fireEvent.pointerEnter(vault);
     expect(screen.getByRole("tooltip")).toHaveTextContent("密码保险箱");
     fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("gives the expand button the same floating hint as collapsed navigation", () => {
+    render(<MemoryRouter><Shell /></MemoryRouter>);
+    const navigation = screen.getByRole("navigation", { name: "主导航" });
+    const toggle = screen.getByRole("button", { name: "收起侧栏" });
+    fireEvent.click(toggle);
+    fireEvent.pointerEnter(toggle);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("展开侧栏");
+    expect(screen.getByRole("tooltip")).toHaveClass("nav-hint");
+    fireEvent.scroll(navigation);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("展开侧栏");
+    fireEvent.pointerLeave(toggle);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    const focusVisible = vi.spyOn(toggle, "matches").mockReturnValueOnce(true);
+    fireEvent.focus(toggle);
+    focusVisible.mockRestore();
+    expect(screen.getByRole("tooltip")).toHaveTextContent("展开侧栏");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
